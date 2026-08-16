@@ -36,6 +36,14 @@ import org.bukkit.configuration.ConfigurationSection;
  * with zero operator action, while still letting an operator who has deliberately pinned a
  * different pack keep it.
  *
+ * <p><b>{@code url} and {@code sha1} are resolved independently, which creates one dangerous
+ * combination:</b> an operator who sets only one of the two keys in {@code config.yml} gets that
+ * key's custom value paired with the built-in default for the other -- two individually
+ * well-formed values that almost certainly belong to two different packs. Validation alone cannot
+ * catch this, since neither value is malformed on its own; it is caught as a dedicated rule (see
+ * {@link #from(ConfigurationSection, Logger)}) that disables pack delivery and warns rather than
+ * letting the client discover the mismatch itself via a failed hash check.
+ *
  * <h2>Validation philosophy</h2>
  *
  * <p>This class never throws for a bad config value and never prevents the plugin from enabling.
@@ -147,10 +155,26 @@ public record RedstoneStuffConfig(
         boolean urlOverridden = configUrl != null && !configUrl.isEmpty();
         boolean sha1Overridden = configSha1 != null && !configSha1.isEmpty();
 
-        String resourcePackUrl = urlOverridden ? configUrl : defaults.url();
-        String resourcePackSha1 = sha1Overridden ? configSha1 : defaults.sha1();
-
         warnIfOverrideLooksStale(sha1Overridden, configSha1, defaults.sha1(), logger);
+
+        boolean partialOverride =
+                warnIfPartialOverride(urlOverridden, sha1Overridden, defaults, logger);
+
+        // A partial override is refused outright: clearing the non-overridden side to "" (rather
+        // than letting it fall back to a built-in default that almost certainly belongs to a
+        // different pack) forces both the packDeliveryEnabled computed below and the canonical
+        // constructor's own invariant recomputation to agree that delivery must stay disabled --
+        // an empty value can never pass isUrlAcceptable/isSha1Acceptable, so there is no way for
+        // the constructor to silently re-enable what this method just refused.
+        String resourcePackUrl;
+        String resourcePackSha1;
+        if (partialOverride) {
+            resourcePackUrl = urlOverridden ? configUrl : "";
+            resourcePackSha1 = sha1Overridden ? configSha1 : "";
+        } else {
+            resourcePackUrl = urlOverridden ? configUrl : defaults.url();
+            resourcePackSha1 = sha1Overridden ? configSha1 : defaults.sha1();
+        }
 
         boolean urlEmpty = resourcePackUrl == null || resourcePackUrl.isEmpty();
         boolean sha1Empty = resourcePackSha1 == null || resourcePackSha1.isEmpty();
@@ -158,7 +182,11 @@ public record RedstoneStuffConfig(
         boolean urlValid = !urlEmpty && validateUrl(resourcePackUrl, logger);
         boolean sha1Valid = !sha1Empty && validateSha1(resourcePackSha1, logger);
 
-        logUnconfigured(urlEmpty, sha1Empty, logger);
+        // The partial-override warning above already explains why delivery is disabled; do not
+        // also log the unrelated "not configured" INFO message for the side we just cleared.
+        if (!partialOverride) {
+            logUnconfigured(urlEmpty, sha1Empty, logger);
+        }
 
         boolean packDeliveryEnabled = resourcePackEnabled && urlValid && sha1Valid;
 
@@ -195,6 +223,49 @@ public record RedstoneStuffConfig(
                     + "earlier release, clearing both resource-pack.url and resource-pack.sha1 in "
                     + "config.yml adopts this version's built-in pack automatically.");
         }
+    }
+
+    /**
+     * The partial-override rule (applied before the empty/invalid checks below, i.e. before what
+     * this class's other javadoc calls Rule 1-3): {@code url} and {@code sha1} are resolved
+     * independently, each falling back to the built-in default only when
+     * its own {@code config.yml} value is empty. If exactly one of the two is overridden in {@code
+     * config.yml} and the other one's built-in default is non-empty, the resolved pair combines a
+     * custom value with a built-in value from what is almost certainly a <em>different</em> pack.
+     * Both halves are individually well-formed, so ordinary validation would pass, {@code
+     * packDeliveryEnabled} would become {@code true}, and nothing would be logged -- until the
+     * client downloads the pack, finds the hash does not match, and throws, disconnecting the
+     * player when {@code resource-pack.required} is {@code true}. This is config.yml's own
+     * documented "worst combination available." Caught here instead: log a WARNING naming both the
+     * overridden key and the one that fell back, and refuse the combination (the caller clears the
+     * non-overridden side to {@code ""}, which disables delivery). When the built-in default for
+     * the missing side is itself empty (a local dev build with no {@code -Dredstone.pack.sha1}),
+     * this is not a partial override -- it is the ordinary "not configured" path handled by {@link
+     * #logUnconfigured}, which must keep logging at INFO, not WARNING.
+     *
+     * @return {@code true} if this was a partial override that must be refused
+     */
+    private static boolean warnIfPartialOverride(
+            boolean urlOverridden, boolean sha1Overridden, PackDefaults defaults, Logger logger) {
+        if (urlOverridden == sha1Overridden) {
+            return false; // both or neither overridden -- not a partial override
+        }
+        String fallbackKey = urlOverridden ? "resource-pack.sha1" : "resource-pack.url";
+        String fallbackValue = urlOverridden ? defaults.sha1() : defaults.url();
+        if (fallbackValue == null || fallbackValue.isEmpty()) {
+            return false; // no built-in default to mismatch against -- ordinary "not configured"
+        }
+        String overriddenKey = urlOverridden ? "resource-pack.url" : "resource-pack.sha1";
+        logger.warning("config.yml sets " + overriddenKey + " but leaves " + fallbackKey + " empty; "
+                + "the empty key falls back to this plugin version's built-in default, which "
+                + "almost certainly belongs to a different resource pack than the one named by "
+                + overriddenKey + ". Both values are individually well-formed, so they would pass "
+                + "validation, but the client's hash check would fail and the download would throw "
+                + "-- disconnecting the player when resource-pack.required is true. Set both "
+                + "resource-pack.url and resource-pack.sha1 in config.yml to values from the same "
+                + "pack, or leave both empty to use this version's built-in pack; pack delivery "
+                + "disabled.");
+        return true;
     }
 
     /**

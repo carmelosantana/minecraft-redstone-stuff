@@ -375,6 +375,130 @@ final class ConfigValidationTest {
     }
 
     /**
+     * Task 7 defect: {@code url} and {@code sha1} used to resolve independently, so an operator
+     * who set only {@code resource-pack.url} got their custom URL paired with the built-in
+     * default's sha1 -- two individually well-formed values from two different packs. Both halves
+     * pass validation on their own, so this silently produced a guaranteed client-side hash-check
+     * failure with nothing logged at any level. This must now be caught as a partial override:
+     * WARNING, delivery disabled.
+     */
+    @Test
+    void customUrlWithEmptySha1AndNonEmptyBuiltInDefaultIsRefusedAsPartialOverride() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: 'https://example.com/custom-pack.zip'
+                  sha1: ''
+                """);
+        PackDefaults defaults = PackDefaults.of("https://example.com/built-in-pack.zip", BUILT_IN_SHA1);
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], defaults);
+
+        assertFalse(result.packDeliveryEnabled(), "a partial override must disable pack delivery");
+        assertEquals(1, handler.level(Level.WARNING).size());
+        String message = handler.level(Level.WARNING).get(0).getMessage();
+        assertTrue(message.contains("resource-pack.url"), "warning must name the overridden key");
+        assertTrue(message.contains("resource-pack.sha1"), "warning must name the key that fell back");
+        assertTrue(handler.level(Level.INFO).isEmpty(),
+                "the partial-override warning replaces the unrelated 'not configured' INFO message");
+    }
+
+    /** Mirror of the above with the roles of {@code url} and {@code sha1} swapped. */
+    @Test
+    void customSha1WithEmptyUrlAndNonEmptyBuiltInDefaultIsRefusedAsPartialOverride() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: ''
+                  sha1: '%s'
+                """.formatted(VALID_SHA1));
+        // sha1 matches the built-in default so warnIfOverrideLooksStale does not also fire,
+        // isolating this test to the partial-override warning alone.
+        PackDefaults defaults = PackDefaults.of("https://example.com/built-in-pack.zip", VALID_SHA1);
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], defaults);
+
+        assertFalse(result.packDeliveryEnabled(), "a partial override must disable pack delivery");
+        assertEquals(1, handler.level(Level.WARNING).size());
+        String message = handler.level(Level.WARNING).get(0).getMessage();
+        assertTrue(message.contains("resource-pack.sha1"), "warning must name the overridden key");
+        assertTrue(message.contains("resource-pack.url"), "warning must name the key that fell back");
+        assertTrue(handler.level(Level.INFO).isEmpty(),
+                "the partial-override warning replaces the unrelated 'not configured' INFO message");
+    }
+
+    /** Both keys set (even to values that differ from the built-in defaults) is a full override,
+     *  not a partial one -- allowed with no partial-override warning. */
+    @Test
+    void customUrlAndCustomSha1BothSetIsAllowedWithNoPartialOverrideWarning() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: 'https://example.com/custom-pack.zip'
+                  sha1: '%s'
+                """.formatted(VALID_SHA1));
+        // sha1 matches the built-in default so warnIfOverrideLooksStale does not also fire,
+        // isolating this test to the partial-override check alone.
+        PackDefaults defaults = PackDefaults.of("https://example.com/built-in-pack.zip", VALID_SHA1);
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], defaults);
+
+        assertTrue(result.packDeliveryEnabled());
+        assertEquals("https://example.com/custom-pack.zip", result.resourcePackUrl());
+        assertEquals(VALID_SHA1, result.resourcePackSha1());
+        assertTrue(handler.level(Level.WARNING).isEmpty(), "setting both keys is not a partial override");
+    }
+
+    /** Both empty with non-empty built-ins resolves entirely from the built-ins -- not a partial
+     *  override, since neither key was overridden in config.yml. */
+    @Test
+    void bothEmptyWithNonEmptyBuiltInDefaultsEnablesDeliveryWithNoPartialOverrideWarning() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: ''
+                  sha1: ''
+                """);
+        PackDefaults defaults = PackDefaults.of("https://example.com/built-in-pack.zip", BUILT_IN_SHA1);
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], defaults);
+
+        assertTrue(result.packDeliveryEnabled());
+        assertEquals("https://example.com/built-in-pack.zip", result.resourcePackUrl());
+        assertEquals(BUILT_IN_SHA1, result.resourcePackSha1());
+        assertTrue(handler.level(Level.WARNING).isEmpty(), "neither key overridden is not a partial override");
+    }
+
+    /** Both empty with empty built-ins too (a local dev build) must NOT regress to a WARNING --
+     *  this is the ordinary "not configured at all" path and must keep logging at INFO. */
+    @Test
+    void bothEmptyWithEmptyBuiltInDefaultsDisablesDeliveryViaInfoNotWarning() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: ''
+                  sha1: ''
+                """);
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], PackDefaults.empty());
+
+        assertFalse(result.packDeliveryEnabled());
+        assertTrue(handler.level(Level.WARNING).isEmpty(),
+                "an empty built-in default must not be treated as a partial-override mismatch");
+        assertEquals(1, handler.level(Level.INFO).size());
+    }
+
+    /**
      * The canonical constructor re-derives {@code packDeliveryEnabled}, so an inconsistent instance
      * cannot be built even deliberately.
      *

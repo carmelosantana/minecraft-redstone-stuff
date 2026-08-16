@@ -117,6 +117,21 @@ public final class GeyserAssetInstaller {
 
     private static final String ENABLE_CUSTOM_CONTENT_KEY = "enable-custom-content";
 
+    /**
+     * Every path the {@code enable-custom-content} flag is known to live at, most current first.
+     *
+     * <p>Geyser 2.11 nests it under the top-level {@code gameplay:} section. Older configs had it
+     * at the root. Checking only the root produced a WARNING on every boot of a correctly
+     * configured 2.11 server -- found at runtime on a real Geyser 2.11.1 stack, where Geyser
+     * logged {@code Registered 2 custom items} immediately after we had warned that it would
+     * ignore them. The flag counts as set if it is true at ANY known path; a stale extra path can
+     * only ever suppress a false warning, never cause one.
+     */
+    private static final String[] ENABLE_CUSTOM_CONTENT_PATHS = {
+        "gameplay." + ENABLE_CUSTOM_CONTENT_KEY,
+        ENABLE_CUSTOM_CONTENT_KEY,
+    };
+
     private GeyserAssetInstaller() {}
 
     /**
@@ -383,13 +398,18 @@ public final class GeyserAssetInstaller {
             return;
         }
 
-        boolean enabled = config.getBoolean(ENABLE_CUSTOM_CONTENT_KEY, false);
-        if (!enabled) {
-            logger.warning("Geyser's config.yml at " + configPath + " does not have '"
-                    + ENABLE_CUSTOM_CONTENT_KEY + ": true'. Without it, Geyser ignores all custom "
-                    + "items -- including the Redstone Sword's Bedrock texture -- silently. Set '"
-                    + ENABLE_CUSTOM_CONTENT_KEY + ": true' in that file and restart Geyser.");
+        for (String path : ENABLE_CUSTOM_CONTENT_PATHS) {
+            if (config.getBoolean(path, false)) {
+                return;
+            }
         }
+
+        logger.warning("Geyser's config.yml at " + configPath + " does not have '"
+                + ENABLE_CUSTOM_CONTENT_KEY + ": true' (checked " + String.join(" and ",
+                        ENABLE_CUSTOM_CONTENT_PATHS) + "). Without it, Geyser ignores all custom "
+                + "items -- including the Redstone Sword's Bedrock texture -- silently. Set '"
+                + ENABLE_CUSTOM_CONTENT_KEY + ": true' under the 'gameplay:' section of that file "
+                + "and restart Geyser.");
     }
 
     // ---------------------------------------------------------------------

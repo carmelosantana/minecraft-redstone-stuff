@@ -318,6 +318,47 @@ final class GeyserAssetInstallerTest {
         assertTrue(handler.level(Level.WARNING).isEmpty());
     }
 
+    /**
+     * Geyser 2.11 nests the flag under a top-level {@code gameplay:} section.
+     *
+     * <p>This is a regression test for a real defect caught at gate 7a and not by any unit test:
+     * on a live Geyser 2.11.1 stack whose config had {@code gameplay.enable-custom-content: true},
+     * the installer checked only the root key, warned that Geyser would ignore all custom items,
+     * and Geyser then logged {@code Registered 2 custom items} three seconds later. A warning that
+     * fires on every boot of a correctly configured server is exactly the noise this plugin set
+     * out not to produce.
+     */
+    @Test
+    void enableCustomContentTrueUnderGameplaySection_logsNoWarning(@TempDir Path pluginsDir)
+            throws Exception {
+        Files.createDirectories(geyserDir(pluginsDir));
+        Files.writeString(geyserDir(pluginsDir).resolve("config.yml"),
+                "gameplay:\n  enable-custom-content: true\n");
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        GeyserAssetInstaller.install(pluginsDir, VERSION, loggerHolder[0]);
+
+        assertTrue(handler.level(Level.WARNING).isEmpty(),
+                "a nested gameplay.enable-custom-content: true must not warn");
+    }
+
+    @Test
+    void enableCustomContentFalseUnderGameplaySection_logsWarning(@TempDir Path pluginsDir)
+            throws Exception {
+        Files.createDirectories(geyserDir(pluginsDir));
+        Files.writeString(geyserDir(pluginsDir).resolve("config.yml"),
+                "gameplay:\n  enable-custom-content: false\n");
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        GeyserAssetInstaller.install(pluginsDir, VERSION, loggerHolder[0]);
+
+        List<LogRecord> warnings = handler.level(Level.WARNING);
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0).getMessage().contains("enable-custom-content"));
+    }
+
     @Test
     void enableCustomContentAbsentConfigFile_logsNoWarning(@TempDir Path pluginsDir) throws Exception {
         Files.createDirectories(geyserDir(pluginsDir));

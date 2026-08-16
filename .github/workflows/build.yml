@@ -39,6 +39,53 @@ jobs:
             | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Determine project version
+        id: version
+        run: |
+          VERSION=$(mvn --batch-mode --no-transfer-progress -q help:evaluate \
+            -Dexpression=project.version -DforceStdout)
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      # PackSquash is AGPL-3.0, the same licence as this project, and runs as a separate process
+      # invoked by the action (not linked into our code), so there is no linking concern. Pinned
+      # to the action's major version tag; the PackSquash release itself is pinned to a specific
+      # version for reproducibility, since "latest" could otherwise change what CI produces without
+      # any change to this repo.
+      #
+      # packsquash-options.toml disables PackSquash's own pack.mcmeta parsing -- see the comment
+      # there for why: PackSquash v0.4.1 hard-requires the legacy "pack_format" key our pack.mcmeta
+      # correctly omits (Minecraft 26.1.x replaced it with min_format/max_format), and has no other
+      # way to opt out of that requirement.
+      - name: Optimise Java resource pack with PackSquash
+        uses: ComunidadAylas/PackSquash-action@v4
+        with:
+          packsquash_version: v0.4.1
+          options: packsquash-options.toml
+
+      # PackSquash writes its optimised zip to target/packsquash-pack.zip (see
+      # packsquash-options.toml). Rename it to the versioned filename the release publishes, then
+      # hash it -- the SHA-1 must be computed from these exact optimised bytes, never from the
+      # pre-PackSquash contents, because PackSquash rewrites them.
+      #
+      # Why the SHA-1 matters: the Minecraft client caches a downloaded resource pack under
+      # downloads/<pack-id>/<declared-sha1> and, on a hash match, makes no HTTP request at all. So
+      # a pack whose contents change without its declared SHA-1 changing leaves returning players
+      # on the stale pack indefinitely, silently, with nothing in the server log. Our download URL
+      # carries the release tag, so each version gets both a new URL and a new hash -- but that
+      # hash has to be computed from the exact bytes that get published, i.e. after PackSquash.
+      - name: Package and hash the resource pack
+        id: pack
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          PACK_ZIP="target/redstone-stuff-pack-${VERSION}.zip"
+          mv target/packsquash-pack.zip "${PACK_ZIP}"
+          SHA1=$(sha1sum "${PACK_ZIP}" | cut -d' ' -f1)
+          echo "Resource pack SHA-1: ${SHA1}"
+          printf '%s' "${SHA1}" > "${PACK_ZIP}.sha1"
+          echo "zip=${PACK_ZIP}" >> "$GITHUB_OUTPUT"
+          echo "sha1_file=${PACK_ZIP}.sha1" >> "$GITHUB_OUTPUT"
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
@@ -47,6 +94,8 @@ jobs:
             target/*.jar
             !target/original-*.jar
             target/SHA256SUMS.txt
+            target/redstone-stuff-pack-*.zip
+            target/redstone-stuff-pack-*.zip.sha1
           if-no-files-found: error
 
       - name: Publish release assets
@@ -60,4 +109,5 @@ jobs:
           fi
           mapfile -t ASSETS < <(find target -maxdepth 1 -name '*.jar' ! -name 'original-*')
           gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" --clobber \
-            "${ASSETS[@]}" target/SHA256SUMS.txt
+            "${ASSETS[@]}" target/SHA256SUMS.txt \
+            "${{ steps.pack.outputs.zip }}" "${{ steps.pack.outputs.sha1_file }}"

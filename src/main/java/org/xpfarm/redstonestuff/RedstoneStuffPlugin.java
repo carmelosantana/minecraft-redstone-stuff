@@ -58,6 +58,14 @@ public final class RedstoneStuffPlugin extends JavaPlugin {
         registerDeliveryListener();
         RedstoneStuffCommand.register(this, "redstonestuff");
 
+        // Deliberately here and not in onLoad, where the assets are installed. Geyser writes and
+        // upgrades its own config.yml during its enable, so reading it from onLoad races that and
+        // warns spuriously on a fresh volume. See GeyserAssetInstaller#verifyCustomContentEnabled.
+        if (config.geyserInstallAssets()) {
+            GeyserAssetInstaller.verifyCustomContentEnabled(
+                    getDataFolder().toPath().getParent(), getLogger());
+        }
+
         getLogger().info("RedstoneStuff enabled.");
     }
 

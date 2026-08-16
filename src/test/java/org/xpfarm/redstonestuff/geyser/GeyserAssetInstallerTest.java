@@ -292,6 +292,38 @@ final class GeyserAssetInstallerTest {
                 "the sidecar must be updated to match the newly-written content");
     }
 
+    /**
+     * {@code install()} must never emit the enable-custom-content advisory, whatever Geyser's
+     * config says at that moment.
+     *
+     * <p>This is the regression test for a defect the full-roster matrix caught and the
+     * single-plugin stack did not. {@code install()} runs in {@code onLoad}, but Geyser writes and
+     * upgrades its own {@code config.yml} during <em>its</em> enable — so reading that file from
+     * {@code onLoad} races Geyser's own config generation. On a fresh-volume roster boot this
+     * warned that Geyser would ignore all custom items; Geyser then enabled and logged
+     * {@code Registered 2 custom items}, with the setting plainly present. A warning that fires on
+     * a correctly configured server trains operators to ignore the one case that matters.
+     *
+     * <p>Note the config here says {@code false}: even the genuinely-warnable case must stay
+     * silent from {@code install()}, because the value read at that point is not trustworthy.
+     */
+    @Test
+    void installNeverEmitsTheCustomContentAdvisory(@TempDir Path pluginsDir) throws Exception {
+        Files.createDirectories(geyserDir(pluginsDir));
+        Files.writeString(geyserDir(pluginsDir).resolve("config.yml"),
+                "gameplay:\n  enable-custom-content: false\n");
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        GeyserAssetInstaller.install(pluginsDir, VERSION, loggerHolder[0]);
+
+        assertTrue(handler.level(Level.WARNING).isEmpty(),
+                "install() runs in onLoad and must not read Geyser's config there; the advisory "
+                        + "belongs to verifyCustomContentEnabled(), called from onEnable");
+        assertTrue(Files.isRegularFile(mappingsFile(pluginsDir)),
+                "the assets must still be installed regardless");
+    }
+
     @Test
     void enableCustomContentFalse_logsWarningWithRemedy(@TempDir Path pluginsDir) throws Exception {
         Files.createDirectories(geyserDir(pluginsDir));
@@ -299,7 +331,7 @@ final class GeyserAssetInstallerTest {
         Logger[] loggerHolder = new Logger[1];
         RecordingHandler handler = newLogger(loggerHolder);
 
-        GeyserAssetInstaller.install(pluginsDir, VERSION, loggerHolder[0]);
+        GeyserAssetInstaller.verifyCustomContentEnabled(pluginsDir, loggerHolder[0]);
 
         List<LogRecord> warnings = handler.level(Level.WARNING);
         assertEquals(1, warnings.size());
@@ -313,7 +345,7 @@ final class GeyserAssetInstallerTest {
         Logger[] loggerHolder = new Logger[1];
         RecordingHandler handler = newLogger(loggerHolder);
 
-        GeyserAssetInstaller.install(pluginsDir, VERSION, loggerHolder[0]);
+        GeyserAssetInstaller.verifyCustomContentEnabled(pluginsDir, loggerHolder[0]);
 
         assertTrue(handler.level(Level.WARNING).isEmpty());
     }
@@ -337,7 +369,7 @@ final class GeyserAssetInstallerTest {
         Logger[] loggerHolder = new Logger[1];
         RecordingHandler handler = newLogger(loggerHolder);
 
-        GeyserAssetInstaller.install(pluginsDir, VERSION, loggerHolder[0]);
+        GeyserAssetInstaller.verifyCustomContentEnabled(pluginsDir, loggerHolder[0]);
 
         assertTrue(handler.level(Level.WARNING).isEmpty(),
                 "a nested gameplay.enable-custom-content: true must not warn");
@@ -352,7 +384,7 @@ final class GeyserAssetInstallerTest {
         Logger[] loggerHolder = new Logger[1];
         RecordingHandler handler = newLogger(loggerHolder);
 
-        GeyserAssetInstaller.install(pluginsDir, VERSION, loggerHolder[0]);
+        GeyserAssetInstaller.verifyCustomContentEnabled(pluginsDir, loggerHolder[0]);
 
         List<LogRecord> warnings = handler.level(Level.WARNING);
         assertEquals(1, warnings.size());
@@ -366,7 +398,7 @@ final class GeyserAssetInstallerTest {
         Logger[] loggerHolder = new Logger[1];
         RecordingHandler handler = newLogger(loggerHolder);
 
-        GeyserAssetInstaller.install(pluginsDir, VERSION, loggerHolder[0]);
+        GeyserAssetInstaller.verifyCustomContentEnabled(pluginsDir, loggerHolder[0]);
 
         assertTrue(handler.level(Level.WARNING).isEmpty());
     }

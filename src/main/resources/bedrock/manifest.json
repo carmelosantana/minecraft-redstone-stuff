@@ -4,7 +4,7 @@
     "name": "Redstone Stuff",
     "description": "Custom item textures for play.xpfarm.org",
     "uuid": "f6f0b162-e96e-44a7-956c-be8396ab9178",
-    "version": [0, 1, 0],
+    "version": [0, 1, 1],
     "min_engine_version": [1, 21, 0]
   },
   "modules": [
@@ -12,7 +12,7 @@
       "type": "resources",
       "description": "Redstone Stuff item textures",
       "uuid": "b49af5bc-7a68-4160-ae61-ba9ad6dab9aa",
-      "version": [0, 1, 0]
+      "version": [0, 1, 1]
     }
   ]
 }

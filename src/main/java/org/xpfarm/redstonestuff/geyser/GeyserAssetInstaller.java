@@ -175,7 +175,8 @@ public final class GeyserAssetInstaller {
             Path geyserDir = geyserDirectory.get();
             installMappings(geyserDir, logger);
             installPack(geyserDir, pluginVersion, logger);
-            checkEnableCustomContent(geyserDir, logger);
+            // The enable-custom-content advisory deliberately does NOT run here.
+            // See verifyCustomContentEnabled(Path, Logger), which the plugin calls from onEnable().
         } catch (RuntimeException e) {
             // Last-resort safety net. Every anticipated failure is already caught closer to its
             // source with a more specific message; this exists only so a bug here can never take
@@ -378,6 +379,45 @@ public final class GeyserAssetInstaller {
      * it). Never edits the file. Says nothing if the file cannot be found, read, or parsed: we
      * never warn about a file we failed to understand.
      */
+    /**
+     * Warns if Geyser will ignore our custom items, and <b>must be called from {@code onEnable},
+     * never {@code onLoad}</b>.
+     *
+     * <p>Geyser writes and upgrades its own {@code config.yml} during <em>its</em> enable. Our
+     * asset installation has to run in {@code onLoad} (Geyser reads {@code custom_mappings/}
+     * during its enable, so writing later is too late) -- but at that moment Geyser's config may
+     * not exist yet, or may not yet have been upgraded to contain this key. Running the advisory
+     * there races Geyser's own config generation.
+     *
+     * <p>That race is not theoretical. On a full-roster fresh-volume stack this warned at
+     * 12:27:35 that Geyser would ignore all custom items; Geyser enabled at 12:27:39, and logged
+     * {@code Registered 2 custom items} at 12:27:42 with {@code enable-custom-content: true}
+     * plainly present in the config. The single-plugin stack, with a different load order, did not
+     * reproduce it -- which is exactly what makes it worth pinning here in prose.
+     *
+     * <p>{@code onEnable} has no such problem: this plugin declares no dependency on Geyser, but
+     * Paper runs every {@code onLoad} before any {@code onEnable}, and Geyser's config is written
+     * by the time any plugin is enabling. Reading it there is stable regardless of plugin order.
+     *
+     * @param pluginsDirectory the plugins directory, as passed to
+     *     {@link #install(Path, String, Logger)}
+     */
+    public static void verifyCustomContentEnabled(Path pluginsDirectory, Logger logger) {
+        if (logger == null) {
+            return;
+        }
+        if (pluginsDirectory == null) {
+            return;
+        }
+        try {
+            locateGeyserDirectory(pluginsDirectory)
+                    .ifPresent(geyserDir -> checkEnableCustomContent(geyserDir, logger));
+        } catch (RuntimeException e) {
+            // Same fail-safe posture as install(): an advisory must never break enabling.
+            logger.warning("Unexpected failure checking Geyser's enable-custom-content setting: " + e);
+        }
+    }
+
     private static void checkEnableCustomContent(Path geyserDir, Logger logger) {
         Path configPath = geyserDir.resolve("config.yml");
         if (!Files.isRegularFile(configPath)) {

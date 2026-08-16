@@ -290,4 +290,37 @@ final class ConfigValidationTest {
 
         assertFalse(result.packDeliveryEnabled());
     }
+
+    /**
+     * The canonical constructor re-derives {@code packDeliveryEnabled}, so an inconsistent instance
+     * cannot be built even deliberately.
+     *
+     * <p>A code review flagged that the record's public canonical constructor let a caller claim
+     * delivery was enabled alongside a malformed URL, bypassing every rule the class exists to
+     * enforce. Java will not allow a {@code public record} to have a private canonical constructor,
+     * and the type must stay public for sibling packages, so the invariant is enforced by
+     * recomputation instead of by hiding the constructor. This test is what keeps that true.
+     */
+    @Test
+    void canonicalConstructorCannotProduceAnInconsistentInstance() {
+        RedstoneStuffConfig lyingAboutABadUrl = new RedstoneStuffConfig(
+                true, "not a url", VALID_SHA1, false, "prompt", true, true, true, true);
+        assertFalse(lyingAboutABadUrl.packDeliveryEnabled(),
+                "a malformed URL must force packDeliveryEnabled false regardless of what was passed");
+
+        RedstoneStuffConfig lyingAboutHttp = new RedstoneStuffConfig(
+                true, "http://example.com/pack.zip", VALID_SHA1, false, "prompt", true, true, true, true);
+        assertFalse(lyingAboutHttp.packDeliveryEnabled(),
+                "an http URL must force packDeliveryEnabled false");
+
+        RedstoneStuffConfig lyingAboutSha1 = new RedstoneStuffConfig(
+                true, "https://example.com/pack.zip", "NOTAHASH", false, "prompt", true, true, true, true);
+        assertFalse(lyingAboutSha1.packDeliveryEnabled(),
+                "an invalid sha1 must force packDeliveryEnabled false");
+
+        RedstoneStuffConfig genuinelyValid = new RedstoneStuffConfig(
+                true, "https://example.com/pack.zip", VALID_SHA1, false, "prompt", true, true, true, false);
+        assertTrue(genuinelyValid.packDeliveryEnabled(),
+                "valid inputs must enable delivery even if false was passed for the derived value");
+    }
 }

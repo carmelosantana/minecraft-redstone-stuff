@@ -34,7 +34,7 @@ import org.bukkit.configuration.ConfigurationSection;
  * {@link #packDeliveryEnabled()}. See {@link #from(ConfigurationSection, Logger)} for the specific
  * rules.
  */
-record RedstoneStuffConfig(
+public record RedstoneStuffConfig(
         boolean resourcePackEnabled,
         String resourcePackUrl,
         String resourcePackSha1,
@@ -44,6 +44,45 @@ record RedstoneStuffConfig(
         boolean redstoneSwordEnabled,
         boolean redstoneSwordRecipeEnabled,
         boolean packDeliveryEnabled) {
+
+    /**
+     * Re-derives {@link #packDeliveryEnabled()} so it can never contradict the other components.
+     *
+     * <p>The canonical constructor of a {@code public record} cannot be made private -- Java
+     * rejects a canonical constructor weaker than the record itself -- and this type must stay
+     * public because the plugin main class and the delivery listener live in sibling packages. So
+     * the invariant is enforced here instead of by hiding the constructor: whatever a caller
+     * passes for {@code packDeliveryEnabled}, it is recomputed from the values that actually
+     * govern it. A hand-built instance claiming delivery is enabled alongside a malformed URL is
+     * therefore not merely discouraged, it is unrepresentable.
+     *
+     * <p>This stays silent by design. {@link #from(ConfigurationSection, Logger)} owns the
+     * operator-facing INFO and WARNING messages; duplicating them here would log twice for every
+     * config load, and this class must never throw for a bad value.
+     */
+    public RedstoneStuffConfig {
+        packDeliveryEnabled = resourcePackEnabled
+                && isUrlAcceptable(resourcePackUrl)
+                && isSha1Acceptable(resourcePackSha1);
+    }
+
+    /** Scheme-and-syntax half of rule 1, without the logging. See {@link #validateUrl}. */
+    private static boolean isUrlAcceptable(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) {
+            return false;
+        }
+        try {
+            String scheme = new URI(rawUrl).getScheme();
+            return scheme != null && scheme.equalsIgnoreCase("https");
+        } catch (URISyntaxException e) {
+            return false;
+        }
+    }
+
+    /** Shape half of rule 2, without the logging. See {@link #validateSha1}. */
+    private static boolean isSha1Acceptable(String rawSha1) {
+        return rawSha1 != null && SHA1_LOWERCASE.matcher(rawSha1).matches();
+    }
 
     /** Exactly 40 lowercase hex characters -- the only shape accepted without a warning. */
     private static final Pattern SHA1_LOWERCASE = Pattern.compile("^[a-f0-9]{40}$");

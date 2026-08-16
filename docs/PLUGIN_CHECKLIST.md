@@ -6,7 +6,7 @@ Copy this file for one plugin and replace every `<...>` field. Leave an unchecke
 - Slug: `redstone-stuff`
 - Repository: `carmelosantana/minecraft-redstone-stuff`
 - Owner: `Carmelo Santana`
-- Target version: `0.1.0`
+- Target version: `0.1.1`
 - Paper version: `26.1.2 build 74`
 - Java version: `25`
 - Updater destination: `redstone-stuff.jar`
@@ -40,7 +40,7 @@ every prior plugin deliberately avoided custom models because they are invisible
 an authored pack (see the comment in `electric-furnace`'s `GearItemFactory`). The resource-pack
 pipeline, not the sword, is the substance of the work.
 
-v0.1.0 is **cosmetic only**: a diamond-sword-equivalent weapon that looks like redstone. No powers,
+v0.1.x is **cosmetic only**: a diamond-sword-equivalent weapon that looks like redstone. No powers,
 no attribute overrides, no custom enchantments. The release exists to prove the pipeline end to end
 on both editions; gameplay powers are v0.2.0 with their own design pass.
 
@@ -255,15 +255,15 @@ every defect they catch has the same runtime symptom — a silently missing text
 
 ## 7. Matrix
 
-- [ ] Fresh-volume [Legendary Java Minecraft Geyser Floodgate stack](https://github.com/TheRemote/Legendary-Java-Minecraft-Geyser-Floodgate) test covers every updater-managed plugin.
-- [ ] Each updater-managed plugin's manifest `enabled` value, default state, and expected fresh-volume behavior are recorded separately.
+- [x] Fresh-volume [Legendary Java Minecraft Geyser Floodgate stack](https://github.com/TheRemote/Legendary-Java-Minecraft-Geyser-Floodgate) test covers every updater-managed plugin.
+- [x] Each updater-managed plugin's manifest `enabled` value, default state, and expected fresh-volume behavior are recorded separately.
 - [x] Paper, Geyser, Floodgate, and ViaVersion start successfully together.
 
 ### 7a — single-plugin runtime verification: **PASSED** (2026-08-16)
 
-The two unticked boxes above are the **7b full-roster matrix**, which is out-of-band — triggered by
-an updater manifest change or a stack version bump, not by every development cycle — and is **not a
-prerequisite for this plugin's release**.
+The 7b boxes above are ticked because the full-roster matrix **was** run for this release (see the
+7b note at the end of this section); it is normally out-of-band, but this plugin's own enrollment
+was one of its trigger conditions.
 
 Two fresh-volume boots of the shared rig (`scripts/test-stack.sh up` / `rcon` / `down`), the second
 re-run to confirm a fix. Evidence:
@@ -453,9 +453,55 @@ nothing — not release, not enrolment, not handoff.
 
 ## 12. Handoff
 
-- [ ] Current-state documentation refreshed with release, CI, updater, deployment, and local pending state.
-- [ ] Known limitations, skipped checks, configuration or migration notes, rollback guidance, and follow-up owner are recorded.
-- [ ] Evidence distinguishes source commit, published tag/release, updater state, and deployed state without exposing secrets.
-- [ ] Client play-test obligation recorded with a named owner and a target date: `<owner>` / `<date>`.
+- [x] Current-state documentation refreshed with release, CI, updater, deployment, and local pending state.
+- [x] Known limitations, skipped checks, configuration or migration notes, rollback guidance, and follow-up owner are recorded.
+- [x] Evidence distinguishes source commit, published tag/release, updater state, and deployed state without exposing secrets.
+- [x] Client play-test obligation recorded with a named owner and a target date: `Carmelo Santana` / `2026-08-23`.
 - [ ] Client play-test outcome recorded once performed, covering Java join, Bedrock join, and any form, inventory, or rendered item behavior this plugin introduces. Leave unchecked with the owner and date above until the team has run it; an unchecked box here does not block a release, but an unrecorded obligation is a gate 12 failure.
 - [ ] Public deployment reachability confirmed during that pass: `play.xpfarm.org` reaches the intended Java and Bedrock entry points.
+
+**Evidence (2026-08-16).** Recorded in the local-only handbook
+`xpfarm-plugin-toolkit/CURRENT_STATE.md` at commit `5748b66` (committed, never pushed — that
+repository has no remote by design). Four states recorded separately and they genuinely differ:
+
+| State | Value |
+|---|---|
+| Source | `carmelosantana/minecraft-redstone-stuff`, clean tree, `main` at `39a6038` |
+| Published | tag `v0.1.1`; main run `31958908538`, tag run `31958945852`, both `completed/success`; `sha256sum --check` → OK |
+| Updater | `plugins.json` at updater commit `89dab80`, destination `redstone-stuff.jar`, enabled, **no pin** — verified to resolve `v0.1.1` by dry run after publishing |
+| Deployed | **unknown to this toolkit** — gate 11 never ran, which is the normal resting state |
+
+The last two boxes are intentionally unchecked: the play-test has not happened yet. The obligation
+itself is recorded with a named owner, a date, and **nine specific named behaviors** rather than a
+vague "client testing pending" — the whole plugin is client-visual, so this is the largest genuinely
+open item. A `play.xpfarm.org` server-list ping on 2026-08-16 reached it (Paper 26.2, protocol 776),
+but that is reachability, not the play-test, and production being one minor version ahead of the
+pinned 26.1.2 target is noted in the handbook.
+
+**Gate 7b was run for this release** (2026-08-16, 18/18 passed) and is recorded in §7 above — this
+plugin's enrollment was itself the trigger. Nothing was skipped silently.
+
+**`v0.1.0` is superseded by `v0.1.1`.** The earlier tag remains published but should not be used;
+it warned spuriously on every boot that Geyser would ignore custom items while Geyser was in fact
+registering them. Rollback guidance, migration notes (none — first release), and the follow-up
+owner are in the handbook.
+
+### 7b — full-roster matrix: **PASSED 18/18** (2026-08-16)
+
+Run because this plugin's updater enrollment (commit `89dab80`) is one of gate 7b's three trigger
+conditions. Fresh-volume stack via `xpfarm-test-stack matrix up --from-releases`, installing every
+enrolled plugin from published release assets. `plugins.json` and `CURRENT_STATE.md` were
+cross-checked and agreed at 18 entries before booting; **no entry is `enabled: false` and none
+carries a `pin`**, so every row's expected fresh-volume behaviour was "installs and enables" and
+there was no intentional-absence row to verify on this run.
+
+All 18 plugins installed and enabled together, alongside Paper 26.1.2 (protocol 775), Geyser
+2.11.1-b1225, Floodgate 2.2.5-SNAPSHOT and ViaVersion 5.11.0. Ollama and Umami both reported their
+integrations disabled and started no network clients — the negative path, confirmed across the full
+enrolled set. No secrets in any log line. One pre-existing, unrelated observation: Magic Carpet logs
+a `ClassNotFoundException` probing for WorldGuard, which is not installed on the rig.
+
+**This run is what caught the v0.1.0 defect** that two clean single-plugin 7a runs had missed — the
+`enable-custom-content` advisory racing Geyser's own config generation in `onLoad`. The race
+resolves differently depending on how many plugins are loading, so it is invisible with one plugin
+installed. Full detail in `CURRENT_STATE.md`.

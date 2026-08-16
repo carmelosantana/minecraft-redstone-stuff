@@ -46,29 +46,31 @@ PALETTE = {
     "H": (59, 42, 30, 255),     # handle, shadow face
 }
 
-# 16x16. Blade runs bottom-left to top-right like every vanilla sword: highlight (L) on the
-# upper-left edge, shadow (D) on the lower-right edge, with a couple of powered glints (P).
-# The guard is a straight 2px bar perpendicular to the blade (along the other diagonal),
-# extending two steps past the blade on both sides, lit face up-left and shadow face
-# down-right. The grip continues the blade's line from under the guard straight into the
-# bottom-left corner.
+# 16x16, proportioned like the vanilla diamond/iron sword sprite. The blade is a bold
+# diagonal band four pixels across its horizontal cut (about three across its short axis):
+# highlight (L) on the upper-left edge, two body pixels (B), shadow (D) on the lower-right
+# edge, tapering to a clean point in the top-right corner, with a couple of powered glints
+# (P) that do not break the band. The guard is a 2px-thick bar perpendicular to the blade
+# (along the other diagonal), extending clearly past the blade on both sides, lit face
+# up-left (g) and shadow face down-right (G). The short 2px grip continues the blade's
+# centre line down-left, and a chunky 2x2 grey pommel caps the bottom-left corner.
 REDSTONE_SWORD = [
     "..............LB",
-    ".............LBD",
-    "............LBD.",
-    "...........LPD..",
-    "..........LBD...",
-    ".........LBD....",
-    "........LPD.....",
-    ".......LBD......",
-    "...gG.LBD.......",
-    "....gGBD........",
-    ".....gG.........",
-    "....hHgG........",
-    "...hH..gG.......",
-    "..hH............",
-    ".hH.............",
+    "............LBBD",
+    "...........LBBD.",
+    "..........LBPD..",
+    ".........LBBD...",
+    "........LBBD....",
+    ".......LPBD.....",
+    "......LBBD......",
+    ".gG..LBBD.......",
+    "..gGBBBD........",
+    "...gG...........",
+    "..hHgG..........",
+    ".hH..gG.........",
     "hH..............",
+    "gG..............",
+    "GG..............",
 ]
 
 

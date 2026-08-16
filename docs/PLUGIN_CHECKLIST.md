@@ -458,6 +458,14 @@ nothing — not release, not enrolment, not handoff.
 - [x] Evidence distinguishes source commit, published tag/release, updater state, and deployed state without exposing secrets.
 - [x] Client play-test obligation recorded with a named owner and a target date: `Carmelo Santana` / `2026-08-23`.
 - [ ] Client play-test outcome recorded once performed, covering Java join, Bedrock join, and any form, inventory, or rendered item behavior this plugin introduces. Leave unchecked with the owner and date above until the team has run it; an unchecked box here does not block a release, but an unrecorded obligation is a gate 12 failure.
+
+  **Partially performed.** On 2026-08-16 Carmelo Santana confirmed from a live Bedrock client that
+  the Redstone Sword renders correctly — the first end-to-end proof of the Bedrock half of the
+  pipeline, and the single riskiest unknown in this project. It establishes that Geyser accepted
+  the mappings, served and downloaded the `.mcpack`, and that the four-way icon/texture name
+  contract holds. Left unchecked because the Java client, the pack-decline path, the Floodgate
+  skip, crafting/PDC identity, and anvil/grindstone survival remain unobserved. Full item-by-item
+  status in `CURRENT_STATE.md` under "Client Play-Test Obligation".
 - [ ] Public deployment reachability confirmed during that pass: `play.xpfarm.org` reaches the intended Java and Bedrock entry points.
 
 **Evidence (2026-08-16).** Recorded in the local-only handbook

@@ -10,18 +10,31 @@ resource-pack:
   # Geyser serves them its own pack, and a Java pack URL is meaningless to a Bedrock client.
   enabled: true
 
-  # Direct https URL to the published pack zip, e.g. the release asset
-  # https://github.com/carmelosantana/minecraft-redstone-stuff/releases/download/v0.1.0/redstone-stuff-pack-0.1.0.zip
+  # Direct https URL to the published pack zip. Every release publishes one, named
+  # redstone-stuff-pack-<version>.zip, alongside the plugin JAR:
+  #
+  #   https://github.com/carmelosantana/minecraft-redstone-stuff/releases/download/v<version>/redstone-stuff-pack-<version>.zip
+  #
+  # Take `url` and `sha1` from the SAME release, always. A URL from one version paired with a hash
+  # from another is the worst combination available: the client downloads the pack, finds the hash
+  # does not match, and throws -- which with `required: true` disconnects the player. Mismatched is
+  # strictly worse than either being empty.
   #
   # Ships EMPTY on purpose. The plugin cannot know its own release URL at build time, and a wrong
   # value is worse than an absent one: an absent URL degrades to "Java players see a plain diamond
   # sword", while a wrong hash is a hard client-side failure. Populate this once per release.
   #
   # Must be https. A plain http URL is refused, because the JDK will not follow a redirect that
-  # changes scheme (JDK-4620571) and almost every host upgrades http to https.
+  # changes scheme (JDK-4620571) and almost every host upgrades http to https. GitHub's own
+  # release-asset redirect is a single https -> https hop and is followed correctly; this was
+  # verified against a live release rather than assumed.
   url: ''
 
   # SHA-1 of the exact file at `url`, 40 lowercase hex characters.
+  #
+  # Every release publishes it as redstone-stuff-pack-<version>.zip.sha1 next to the pack, computed
+  # in CI from the exact bytes that were published. Copy that file's contents; do not compute it by
+  # hand from a locally built pack, which will differ.
   #
   # This is effectively the pack's version number. The client caches packs under
   # downloads/<pack-id>/<sha1> and, on a hit, makes no HTTP request at all -- so changing the pack

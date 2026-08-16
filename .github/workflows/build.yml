@@ -16,8 +16,14 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # fetch-depth: 0 is required by the PackSquash step below, not by the Maven build.
+      # PackSquash derives each pack file's modification time from the commit that last touched it,
+      # so that the optimised zip is byte-reproducible across runs; with the default shallow clone
+      # it has no history to read and fails with "The full commit history must be checked out".
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Java
         uses: actions/setup-java@v5

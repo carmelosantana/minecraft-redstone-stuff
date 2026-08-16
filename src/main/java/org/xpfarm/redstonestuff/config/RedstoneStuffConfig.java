@@ -34,7 +34,7 @@ import org.bukkit.configuration.ConfigurationSection;
  * {@link #packDeliveryEnabled()}. See {@link #from(ConfigurationSection, Logger)} for the specific
  * rules.
  */
-public record RedstoneStuffConfig(
+record RedstoneStuffConfig(
         boolean resourcePackEnabled,
         String resourcePackUrl,
         String resourcePackSha1,

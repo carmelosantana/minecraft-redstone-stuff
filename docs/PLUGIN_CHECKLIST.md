@@ -391,10 +391,56 @@ stale pack with nothing in the server log.
 
 ## 10. Updater
 
-- [ ] Updater manifest/tests cover repository, destination, anchored asset regex, legacy globs, enabled state, and optional pin.
-- [ ] Fresh install, upgrade, no-op, legacy archival, endpoint failure, and checksum failure behaviors pass.
-- [ ] Updater dry-run uses a disposable directory and never a production plugin directory.
-- [ ] Failure retains the installed JAR and default fail-open behavior permits Minecraft startup.
+- [x] Updater manifest/tests cover repository, destination, anchored asset regex, legacy globs, enabled state, and optional pin.
+- [x] Fresh install, upgrade, no-op, legacy archival, endpoint failure, and checksum failure behaviors pass.
+- [x] Updater dry-run uses a disposable directory and never a production plugin directory.
+- [x] Failure retains the installed JAR and default fail-open behavior permits Minecraft startup.
+
+**Evidence (2026-08-16).** Enrolled in `carmelosantana/minecraft-plugin-updater` at commit
+`89dab80`:
+
+```json
+{"name": "Redstone Stuff", "repo": "carmelosantana/minecraft-redstone-stuff",
+ "destination": "redstone-stuff.jar", "asset_regex": "^redstone-stuff-[0-9].*\\.jar$",
+ "legacy_globs": ["redstone-stuff-[0-9]*.jar"]}
+```
+
+No `pin` — the entry follows the latest stable release, which is the intended behaviour and not an
+omission. `enabled` is absent, equivalent to `true`. `destination` is unique across all 18 entries.
+
+**The version-leading digit in the regex is load-bearing here in a way it is not for the other
+plugins.** This release carries two extra non-JAR assets, so the pattern was verified explicitly to
+select exactly one:
+
+| Asset | `^redstone-stuff-[0-9].*\.jar$` |
+|---|---|
+| `redstone-stuff-0.1.0.jar` | **match** |
+| `redstone-stuff-pack-0.1.0.zip` | skip |
+| `redstone-stuff-pack-0.1.0.zip.sha1` | skip |
+| `SHA256SUMS.txt` | skip |
+
+A looser pattern would see more than one candidate and the updater would refuse to install.
+
+`python3 -m json.tool plugins.json` passed; `python3 -m unittest discover -s tests` → **11 tests,
+OK**, which is where the checksum-failure path is covered
+(`test_bad_checksum_preserves_installed_jar`) — a real release cannot be corrupted to exercise it
+live.
+
+Behaviours exercised against `/tmp/minecraft-plugin-updater-dry-run`, never `/minecraft/plugins`,
+with `--plugins-dir`, `--state-file` and `--backup-dir` **all three** pointed inside the sandbox so
+nothing could fall through to a production default:
+
+| Behaviour | Result |
+|---|---|
+| Dry run, fresh | `Redstone Stuff: would install v0.1.0` |
+| Real install (sandbox) | `installed v0.1.0` |
+| Repeat run | `already current (v0.1.0)` |
+| Stale destination JAR | replaced, 29 → 46083 bytes, prior file backed up as `redstone-stuff.jar.<ts>.bak` |
+| Legacy glob | `archived legacy JARs: redstone-stuff-0.0.9.jar` → `redstone-stuff-0.0.9.jar.<ts>.legacy.bak` |
+| Endpoint failure | **observed for real**, not mocked — GitHub rate-limited a run: `WARNING: request failed … HTTP Error 403: rate limit exceeded; keeping installed JAR`. The installed JAR was left byte-for-byte untouched, the batch continued, and the exit stayed fail-open. |
+
+The sandbox tree was discarded afterwards; it held real installed JARs, a real state file and real
+backups.
 
 ## 11. Deployment
 

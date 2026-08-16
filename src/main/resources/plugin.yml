@@ -1,0 +1,37 @@
+name: RedstoneStuff
+version: '${project.version}'
+main: org.xpfarm.redstonestuff.RedstoneStuffPlugin
+api-version: '26.1'
+author: Carmelo Santana
+website: https://xpfarm.org
+description: Custom redstone-themed items with matching textures on Java and Bedrock clients
+
+# No depend and no softdepend, both deliberate.
+#
+# Geyser reads its custom_mappings directory during its own onEnable. A depend or softdepend on
+# Geyser-Spigot would only constrain *enable* order, which is the wrong phase -- this plugin would
+# still enable after Geyser had already read the directory, so its mappings would not take effect
+# until the following restart. Instead the Geyser assets are written in onLoad(), which Paper runs
+# for every plugin before any plugin's onEnable(), so they land before Geyser initialises
+# regardless of load order. A hard depend would additionally make Geyser a startup requirement for
+# a Java-only server.
+#
+# Floodgate is reached reflectively for a single boolean isBedrockPlayer check and is likewise not
+# declared.
+
+commands:
+  redstonestuff:
+    description: Give Redstone Stuff items, resend the resource pack, or reload the configuration
+    usage: /<command> [give|pack|reload]
+    aliases: [rstuff]
+
+permissions:
+  redstonestuff.give:
+    description: Give a Redstone Stuff item to yourself or another player
+    default: op
+  redstonestuff.pack:
+    description: Re-send the Redstone Stuff resource pack to yourself
+    default: true
+  redstonestuff.reload:
+    description: Reload the Redstone Stuff configuration
+    default: op

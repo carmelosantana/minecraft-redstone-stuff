@@ -1,0 +1,293 @@
+/*
+ * RedstoneStuff - custom redstone-themed items with matching textures on Java and Bedrock.
+ * Copyright (C) 2026 Carmelo Santana
+ *
+ * This program is free software: you can redistribute it and/or modify it under the
+ * terms of the GNU Affero General Public License as published by the Free Software
+ * Foundation, either version 3 of the License, or (at your option) any later version.
+ * See the LICENSE file at the project root for the full license text.
+ */
+package org.xpfarm.redstonestuff.config;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.StringReader;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Unit tests for {@link RedstoneStuffConfig}. All configs are built with {@link
+ * YamlConfiguration#loadConfiguration(java.io.Reader)} from an in-memory YAML string, exactly as
+ * the class javadoc requires -- no server, no plugin instance.
+ */
+final class ConfigValidationTest {
+
+    private static final String VALID_SHA1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
+
+    /** A minimal, always-unique-Logger-per-call handler that records emitted {@link LogRecord}s. */
+    private static final class RecordingHandler extends Handler {
+        final List<LogRecord> records = new ArrayList<>();
+
+        @Override
+        public void publish(LogRecord record) {
+            records.add(record);
+        }
+
+        @Override
+        public void flush() {
+            // no-op
+        }
+
+        @Override
+        public void close() {
+            // no-op
+        }
+
+        List<LogRecord> level(Level level) {
+            return records.stream().filter(r -> r.getLevel().equals(level)).toList();
+        }
+    }
+
+    private static final AtomicInteger LOGGER_SEQ = new AtomicInteger();
+
+    /** A fresh, non-parent-propagating logger with a fresh recording handler attached. */
+    private static RecordingHandler newLogger(Logger[] loggerOut) {
+        Logger logger = Logger.getLogger(
+                ConfigValidationTest.class.getName() + "." + LOGGER_SEQ.incrementAndGet());
+        logger.setUseParentHandlers(false);
+        RecordingHandler handler = new RecordingHandler();
+        logger.addHandler(handler);
+        loggerOut[0] = logger;
+        return handler;
+    }
+
+    private static ConfigurationSection section(String yaml) {
+        return YamlConfiguration.loadConfiguration(new StringReader(yaml));
+    }
+
+    @Test
+    void fullyValidConfigEnablesPackDelivery() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  enabled: true
+                  url: 'https://example.com/pack.zip'
+                  sha1: '%s'
+                  required: false
+                  prompt: 'hi'
+                geyser:
+                  install-assets: true
+                items:
+                  redstone-sword:
+                    enabled: true
+                    recipe: true
+                """.formatted(VALID_SHA1));
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+
+        assertTrue(result.packDeliveryEnabled());
+        assertEquals("https://example.com/pack.zip", result.resourcePackUrl());
+        assertEquals(VALID_SHA1, result.resourcePackSha1());
+        assertTrue(handler.level(Level.WARNING).isEmpty(), "no warnings expected for a valid config");
+    }
+
+    @Test
+    void httpUrlIsRefused() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: 'http://example.com/pack.zip'
+                  sha1: '%s'
+                """.formatted(VALID_SHA1));
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+
+        assertFalse(result.packDeliveryEnabled());
+        assertEquals(1, handler.level(Level.WARNING).size());
+        assertTrue(handler.level(Level.WARNING).get(0).getMessage().contains("http"));
+    }
+
+    @Test
+    void malformedUrlIsRefused() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: 'https://exa mple.com/pack zip file.zip'
+                  sha1: '%s'
+                """.formatted(VALID_SHA1));
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+
+        assertFalse(result.packDeliveryEnabled());
+        assertEquals(1, handler.level(Level.WARNING).size());
+    }
+
+    @Test
+    void uppercaseHexSha1IsRefused() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: 'https://example.com/pack.zip'
+                  sha1: '%s'
+                """.formatted(VALID_SHA1.toUpperCase(java.util.Locale.ROOT)));
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+
+        assertFalse(result.packDeliveryEnabled());
+        assertEquals(1, handler.level(Level.WARNING).size());
+        assertTrue(handler.level(Level.WARNING).get(0).getMessage().toLowerCase(java.util.Locale.ROOT)
+                .contains("uppercase"));
+    }
+
+    @Test
+    void thirtyNineCharacterSha1IsRefused() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        String shortSha1 = VALID_SHA1.substring(0, 39);
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: 'https://example.com/pack.zip'
+                  sha1: '%s'
+                """.formatted(shortSha1));
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+
+        assertFalse(result.packDeliveryEnabled());
+        assertEquals(1, handler.level(Level.WARNING).size());
+    }
+
+    @Test
+    void fortyOneCharacterSha1IsRefused() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        String longSha1 = VALID_SHA1 + "a";
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: 'https://example.com/pack.zip'
+                  sha1: '%s'
+                """.formatted(longSha1));
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+
+        assertFalse(result.packDeliveryEnabled());
+        assertEquals(1, handler.level(Level.WARNING).size());
+    }
+
+    @Test
+    void nonHexSha1IsRefused() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        String nonHex = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: 'https://example.com/pack.zip'
+                  sha1: '%s'
+                """.formatted(nonHex));
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+
+        assertFalse(result.packDeliveryEnabled());
+        assertEquals(1, handler.level(Level.WARNING).size());
+    }
+
+    @Test
+    void emptyUrlAndSha1DisableDeliveryViaInfoNotWarning() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: ''
+                  sha1: ''
+                """);
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+
+        assertFalse(result.packDeliveryEnabled());
+        assertTrue(handler.level(Level.WARNING).isEmpty(), "empty values must not warn");
+        assertEquals(1, handler.level(Level.INFO).size());
+    }
+
+    @Test
+    void missingSectionsFallBackToDefaults() {
+        Logger[] loggerHolder = new Logger[1];
+        newLogger(loggerHolder);
+
+        ConfigurationSection config = section("");
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+
+        assertTrue(result.resourcePackEnabled());
+        assertEquals("", result.resourcePackUrl());
+        assertEquals("", result.resourcePackSha1());
+        assertFalse(result.resourcePackRequired());
+        assertTrue(result.geyserInstallAssets());
+        assertTrue(result.redstoneSwordEnabled());
+        assertTrue(result.redstoneSwordRecipeEnabled());
+        assertFalse(result.packDeliveryEnabled());
+    }
+
+    @Test
+    void booleansReadCorrectly() {
+        Logger[] loggerHolder = new Logger[1];
+        newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  enabled: false
+                  required: true
+                geyser:
+                  install-assets: false
+                items:
+                  redstone-sword:
+                    enabled: false
+                    recipe: false
+                """);
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+
+        assertFalse(result.resourcePackEnabled());
+        assertTrue(result.resourcePackRequired());
+        assertFalse(result.geyserInstallAssets());
+        assertFalse(result.redstoneSwordEnabled());
+        assertFalse(result.redstoneSwordRecipeEnabled());
+    }
+
+    @Test
+    void packDeliveryDisabledWhenResourcePackDisabledEvenIfUrlAndSha1AreValid() {
+        Logger[] loggerHolder = new Logger[1];
+        newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  enabled: false
+                  url: 'https://example.com/pack.zip'
+                  sha1: '%s'
+                """.formatted(VALID_SHA1));
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+
+        assertFalse(result.packDeliveryEnabled());
+    }
+}

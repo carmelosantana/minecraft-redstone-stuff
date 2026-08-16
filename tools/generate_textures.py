@@ -53,7 +53,8 @@ PALETTE = {
 # (P) that do not break the band. The guard is a 2px-thick bar perpendicular to the blade
 # (along the other diagonal), extending clearly past the blade on both sides, lit face
 # up-left (g) and shadow face down-right (G). The short 2px grip continues the blade's
-# centre line down-left, and a chunky 2x2 grey pommel caps the bottom-left corner.
+# centre line down-left and simply runs out at the bottom-left corner, tapering to a
+# final dark pixel the way the vanilla sword's grip does -- no separate pommel colour.
 REDSTONE_SWORD = [
     "..............LB",
     "............LBBD",
@@ -69,8 +70,8 @@ REDSTONE_SWORD = [
     "..hHgG..........",
     ".hH..gG.........",
     "hH..............",
-    "gG..............",
-    "GG..............",
+    "H...............",
+    "................",
 ]
 
 

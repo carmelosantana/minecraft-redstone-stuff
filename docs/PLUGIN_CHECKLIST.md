@@ -126,18 +126,49 @@ without a duplicate-key error; a second boot neither duplicates nor clobbers the
 
 ## 2. Repository
 
-- [ ] Repository is `carmelosantana/minecraft-<slug>` with an SSH `origin` and `main` branch.
-- [ ] Existing user-owned worktree changes were identified and preserved.
-- [ ] No `herobrinesystems` references remain in source, metadata, workflows, remotes, or documentation.
+- [x] Repository is `carmelosantana/minecraft-<slug>` with an SSH `origin` and `main` branch.
+- [x] Existing user-owned worktree changes were identified and preserved.
+- [x] No `herobrinesystems` references remain in source, metadata, workflows, remotes, or documentation.
+
+**Evidence (2026-08-16).** Repository created at
+<https://github.com/carmelosantana/minecraft-redstone-stuff>, `origin` =
+`git@github.com:carmelosantana/minecraft-redstone-stuff.git`, branch `main`, initial commit
+`5fcc677` pushed. The directory was empty before this gate (no prior repository, no user-owned
+changes to preserve — preflight `git status` returned "not a git repository", which is the expected
+state for a new plugin).
+
+`rg -n 'herobrinesystems' . --hidden -g '!target/**' -g '!.git/**'` returns exactly one line:
+the text of the checkbox above, inside this checklist. That is the template asking the question,
+not an inherited reference. No source, metadata, workflow, remote, or documentation reference
+exists.
 
 ## 3. Metadata
 
-- [ ] AGPL-3.0-or-later `LICENSE` and Maven license metadata are present and consistent.
-- [ ] `https://xpfarm.org` metadata and Carmelo Santana author metadata are present.
-- [ ] `play.xpfarm.org` is recorded as the public Minecraft server hostname where server identity is documented.
-- [ ] New work uses the `org.xpfarm` Maven group, or an existing-coordinate compatibility decision is documented.
-- [ ] Repository slug, artifact, releasable JAR, updater destination, and `plugin.yml` names are consistent.
-- [ ] No secrets committed in source, defaults, tests, logs, history, or documentation.
+- [x] AGPL-3.0-or-later `LICENSE` and Maven license metadata are present and consistent.
+- [x] `https://xpfarm.org` metadata and Carmelo Santana author metadata are present.
+- [x] `play.xpfarm.org` is recorded as the public Minecraft server hostname where server identity is documented.
+- [x] New work uses the `org.xpfarm` Maven group, or an existing-coordinate compatibility decision is documented.
+- [x] Repository slug, artifact, releasable JAR, updater destination, and `plugin.yml` names are consistent.
+- [x] No secrets committed in source, defaults, tests, logs, history, or documentation.
+
+**Evidence (2026-08-16).** Full AGPL-3.0 text in `LICENSE` (661 lines), matched by
+`<licenses><license>` in `pom.xml` naming "GNU Affero General Public License v3.0 or later" at
+<https://www.gnu.org/licenses/agpl-3.0.html>. `pom.xml` carries `<url>https://xpfarm.org</url>` and
+a `<developers>` entry for Carmelo Santana; `plugin.yml` carries `author: Carmelo Santana` and
+`website: https://xpfarm.org`. `play.xpfarm.org` is documented in `README.md` with both ports
+(Java `25565`, Bedrock `19132`) — `plugin.yml` has no hostname field, so the README is where server
+identity is recorded.
+
+Maven group is `org.xpfarm`; no existing-coordinate carve-out applies, since this is a new plugin.
+
+Name-consistency check output: `pom.xml` project `<artifactId>redstone-stuff</artifactId>` (the
+first match, directly under `<project>`; the other matches are dependency and build-plugin
+coordinates) and `plugin.yml` `name: RedstoneStuff`. Both agree with the header's naming chain,
+and the built artifact is `target/redstone-stuff-0.1.0.jar`, matching the expected updater
+destination `redstone-stuff.jar`.
+
+No secrets: the plugin makes no outbound network calls, declares no endpoints, and its only
+config values requiring an operator are a public pack URL and its public SHA-1, both shipped empty.
 
 ## 4. Compatibility
 
@@ -168,9 +199,31 @@ without a duplicate-key error; a second boot neither duplicates nor clobbers the
 
 ## 8. CI/CD
 
-- [ ] Identical standard plugin Actions workflow is installed with the required triggers, Temurin 25 build, artifact, checksum, and release behavior.
+- [x] Identical standard plugin Actions workflow is installed with the required triggers, Temurin 25 build, artifact, checksum, and release behavior.
 - [ ] Successful main Actions run is recorded before tagging.
-- [ ] Workflow permissions contain no broader access than the documented contract.
+- [x] Workflow permissions contain no broader access than the documented contract.
+
+**Evidence (2026-08-16).** `.github/workflows/build.yml` installed per `GITHUB_ACTIONS.md`:
+triggers on push to `main`, `v*` tags, `pull_request` to `main`, and `workflow_dispatch`;
+`permissions: contents: write` and nothing broader; `actions/checkout@v7`;
+`actions/setup-java@v5` with Temurin 25 and the Maven cache; `mvn --batch-mode
+--no-transfer-progress clean verify`; `actions/upload-artifact@v7`; and `gh release view` /
+`gh release create` / `gh release upload --clobber` on a `v*` tag, excluding `original-*` JARs.
+
+`SHA256SUMS.txt` is generated from **inside** `target/` with `-printf '%f\0'`, so it records bare
+filenames. This is deliberate: piping `find target …` straight into `sha256sum` records
+`target/<name>.jar`, and because release assets download into a flat directory, such a manifest
+makes `sha256sum --check` fail to locate the file and the release cannot pass gate 9. That defect
+shipped in every plugin's workflow before 2026-07-19.
+
+The second box is left unchecked on purpose: recording a successful main-branch run is
+`minecraft-plugin-release`'s (gate 8b), not scaffold's. The first run is in progress at scaffold
+exit.
+
+**Deferred to gate 4:** the workflow does not yet build or publish the Java resource-pack zip, and
+does not yet run PackSquash. Both are added by `minecraft-plugin-dev` alongside the pack sources
+themselves — a workflow step referencing `src/main/resources/pack/` before that directory exists
+would fail CI on the very first push.
 
 ## 9. Release
 

@@ -1,6 +1,10 @@
 # Maven build output
 target/
 
+# PackSquash output, written outside target/ so CI's `mvn clean` (which runs after PackSquash, to
+# feed the pack's SHA-1 back into the build) does not delete it. See packsquash-options.toml.
+pack-dist/
+
 # Server data directory
 server/
 

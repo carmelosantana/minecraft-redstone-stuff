@@ -20,9 +20,17 @@ resource-pack:
   # does not match, and throws -- which with `required: true` disconnects the player. Mismatched is
   # strictly worse than either being empty.
   #
-  # Ships EMPTY on purpose. The plugin cannot know its own release URL at build time, and a wrong
-  # value is worse than an absent one: an absent URL degrades to "Java players see a plain diamond
-  # sword", while a wrong hash is a hard client-side failure. Populate this once per release.
+  # Ships EMPTY on purpose, and empty no longer means "disabled" -- it means "use the value this
+  # plugin version baked into itself at build time." The exact URL above, and the matching SHA-1
+  # published in CI, are compiled into the JAR (see pack-defaults.properties and PackDefaults), so
+  # a fresh install or a version upgrade already carries a correct, matching pair with zero
+  # operator action. You do NOT need to populate this for the plugin's own pack to work.
+  #
+  # Set this only to pin a DIFFERENT pack than the one this plugin version ships -- a fork, a
+  # locally rebuilt zip, or a mirror. An explicit value here always wins over the built-in one. If
+  # you set `sha1` below to a value that no longer matches this plugin version's built-in pack (the
+  # classic symptom of a leftover pin from before an upgrade), the log will warn that it may be
+  # stale; clear both `url` and `sha1` to fall back to the built-in pack again.
   #
   # Must be https. A plain http URL is refused, because the JDK will not follow a redirect that
   # changes scheme (JDK-4620571) and almost every host upgrades http to https. GitHub's own
@@ -33,13 +41,15 @@ resource-pack:
   # SHA-1 of the exact file at `url`, 40 lowercase hex characters.
   #
   # Every release publishes it as redstone-stuff-pack-<version>.zip.sha1 next to the pack, computed
-  # in CI from the exact bytes that were published. Copy that file's contents; do not compute it by
-  # hand from a locally built pack, which will differ.
+  # in CI from the exact bytes that were published, and that same value is baked into the JAR as
+  # the built-in fallback (see `url` above) -- so, again, you do not need to set this by hand for
+  # the plugin's own pack. Only set it alongside a custom `url` above, and always take both values
+  # from the SAME source. Never compute it by hand from a locally built pack, which will differ.
   #
   # This is effectively the pack's version number. The client caches packs under
   # downloads/<pack-id>/<sha1> and, on a hit, makes no HTTP request at all -- so changing the pack
   # contents without changing this value leaves returning players on the stale pack indefinitely,
-  # silently, with nothing in the server log. Always take this from the published release.
+  # silently, with nothing in the server log.
   sha1: ''
 
   # Disconnect players who decline the pack. Default false: Redstone Stuff never kicks anyone.

@@ -112,8 +112,12 @@ without a duplicate-key error; a second boot neither duplicates nor clobbers the
 3. **`enable-custom-content: true` must be set once, by hand, in Geyser's config.** Without it
    Geyser custom items silently do nothing. The plugin detects and warns with the exact remedy but
    will not edit another plugin's configuration.
-4. **`resource-pack.url` and `.sha1` must be populated once per release** by the operator from the
-   published release assets. Shipped empty by design.
+4. ~~`resource-pack.url` and `.sha1` must be populated once per release`~~ **Resolved in Task 7
+   (v0.1.3 dev).** CI now runs PackSquash before the Maven build, computes the published pack's
+   SHA-1, and feeds it back as `-Dredstone.pack.sha1=<hash>` so the JAR bakes in its own matching
+   URL and hash (`pack-defaults.properties`, `PackDefaults`). `config.yml` ships `url`/`sha1` empty
+   by design and both remain **overrides**: a non-empty operator value still wins, with a WARNING
+   if a configured `sha1` looks stale against the running version's built-in one.
 5. **Java players who decline the pack see a plain diamond sword** with a readable fallback name.
    Intentional — the plugin never kicks.
 6. **Bedrock cannot display custom attributes or custom enchantment tooltips** (Geyser #6266,

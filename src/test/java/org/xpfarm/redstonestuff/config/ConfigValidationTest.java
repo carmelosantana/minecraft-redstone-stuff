@@ -95,7 +95,7 @@ final class ConfigValidationTest {
                     recipe: true
                 """.formatted(VALID_SHA1));
 
-        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], PackDefaults.empty());
 
         assertTrue(result.packDeliveryEnabled());
         assertEquals("https://example.com/pack.zip", result.resourcePackUrl());
@@ -114,7 +114,7 @@ final class ConfigValidationTest {
                   sha1: '%s'
                 """.formatted(VALID_SHA1));
 
-        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], PackDefaults.empty());
 
         assertFalse(result.packDeliveryEnabled());
         assertEquals(1, handler.level(Level.WARNING).size());
@@ -132,7 +132,7 @@ final class ConfigValidationTest {
                   sha1: '%s'
                 """.formatted(VALID_SHA1));
 
-        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], PackDefaults.empty());
 
         assertFalse(result.packDeliveryEnabled());
         assertEquals(1, handler.level(Level.WARNING).size());
@@ -149,7 +149,7 @@ final class ConfigValidationTest {
                   sha1: '%s'
                 """.formatted(VALID_SHA1.toUpperCase(java.util.Locale.ROOT)));
 
-        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], PackDefaults.empty());
 
         assertFalse(result.packDeliveryEnabled());
         assertEquals(1, handler.level(Level.WARNING).size());
@@ -169,7 +169,7 @@ final class ConfigValidationTest {
                   sha1: '%s'
                 """.formatted(shortSha1));
 
-        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], PackDefaults.empty());
 
         assertFalse(result.packDeliveryEnabled());
         assertEquals(1, handler.level(Level.WARNING).size());
@@ -187,7 +187,7 @@ final class ConfigValidationTest {
                   sha1: '%s'
                 """.formatted(longSha1));
 
-        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], PackDefaults.empty());
 
         assertFalse(result.packDeliveryEnabled());
         assertEquals(1, handler.level(Level.WARNING).size());
@@ -205,14 +205,19 @@ final class ConfigValidationTest {
                   sha1: '%s'
                 """.formatted(nonHex));
 
-        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], PackDefaults.empty());
 
         assertFalse(result.packDeliveryEnabled());
         assertEquals(1, handler.level(Level.WARNING).size());
     }
 
+    /**
+     * Empty config values with empty built-in defaults too -- i.e. a local dev build with no
+     * {@code -Dredstone.pack.sha1} -- is the one case where "empty" still means "not configured at
+     * all". This is the pre-Task-7 behaviour, preserved exactly.
+     */
     @Test
-    void emptyUrlAndSha1DisableDeliveryViaInfoNotWarning() {
+    void emptyUrlAndSha1WithNoBuiltInDefaultsDisableDeliveryViaInfoNotWarning() {
         Logger[] loggerHolder = new Logger[1];
         RecordingHandler handler = newLogger(loggerHolder);
 
@@ -222,7 +227,7 @@ final class ConfigValidationTest {
                   sha1: ''
                 """);
 
-        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], PackDefaults.empty());
 
         assertFalse(result.packDeliveryEnabled());
         assertTrue(handler.level(Level.WARNING).isEmpty(), "empty values must not warn");
@@ -236,7 +241,7 @@ final class ConfigValidationTest {
 
         ConfigurationSection config = section("");
 
-        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], PackDefaults.empty());
 
         assertTrue(result.resourcePackEnabled());
         assertEquals("", result.resourcePackUrl());
@@ -265,7 +270,7 @@ final class ConfigValidationTest {
                     recipe: false
                 """);
 
-        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], PackDefaults.empty());
 
         assertFalse(result.resourcePackEnabled());
         assertTrue(result.resourcePackRequired());
@@ -286,9 +291,87 @@ final class ConfigValidationTest {
                   sha1: '%s'
                 """.formatted(VALID_SHA1));
 
-        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0]);
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], PackDefaults.empty());
 
         assertFalse(result.packDeliveryEnabled());
+    }
+
+    private static final String BUILT_IN_SHA1 = "0123456789abcdef0123456789abcdef01234567";
+
+    @Test
+    void emptyConfigFallsBackToBuiltInDefaultsAndEnablesDelivery() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: ''
+                  sha1: ''
+                """);
+        PackDefaults defaults = PackDefaults.of("https://example.com/built-in-pack.zip", BUILT_IN_SHA1);
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], defaults);
+
+        assertTrue(result.packDeliveryEnabled(), "built-in values must be used when config is empty");
+        assertEquals("https://example.com/built-in-pack.zip", result.resourcePackUrl());
+        assertEquals(BUILT_IN_SHA1, result.resourcePackSha1());
+        assertTrue(handler.level(Level.WARNING).isEmpty(), "a built-in default is not itself stale");
+    }
+
+    @Test
+    void nonEmptyConfigValuesWinOverBuiltInDefaults() {
+        Logger[] loggerHolder = new Logger[1];
+        newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: 'https://example.com/operator-pack.zip'
+                  sha1: '%s'
+                """.formatted(VALID_SHA1));
+        PackDefaults defaults = PackDefaults.of("https://example.com/built-in-pack.zip", BUILT_IN_SHA1);
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], defaults);
+
+        assertTrue(result.packDeliveryEnabled());
+        assertEquals("https://example.com/operator-pack.zip", result.resourcePackUrl());
+        assertEquals(VALID_SHA1, result.resourcePackSha1());
+    }
+
+    @Test
+    void configSha1DifferingFromBuiltInLogsWarningButStillWins() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: 'https://example.com/operator-pack.zip'
+                  sha1: '%s'
+                """.formatted(VALID_SHA1));
+        PackDefaults defaults = PackDefaults.of("https://example.com/built-in-pack.zip", BUILT_IN_SHA1);
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], defaults);
+
+        assertEquals(VALID_SHA1, result.resourcePackSha1(), "an explicit operator value must never be overridden");
+        assertTrue(result.packDeliveryEnabled());
+        assertEquals(1, handler.level(Level.WARNING).size());
+        assertTrue(handler.level(Level.WARNING).get(0).getMessage().contains("stale"));
+    }
+
+    @Test
+    void configSha1MatchingBuiltInLogsNoWarning() {
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                resource-pack:
+                  url: 'https://example.com/operator-pack.zip'
+                  sha1: '%s'
+                """.formatted(BUILT_IN_SHA1));
+        PackDefaults defaults = PackDefaults.of("https://example.com/built-in-pack.zip", BUILT_IN_SHA1);
+
+        RedstoneStuffConfig result = RedstoneStuffConfig.from(config, loggerHolder[0], defaults);
+
+        assertTrue(handler.level(Level.WARNING).isEmpty(), "a config sha1 matching the built-in one is not stale");
     }
 
     /**

@@ -26,13 +26,23 @@ import org.bukkit.configuration.ConfigurationSection;
  * {@code JavaPlugin} or {@code FileConfiguration}; that would break that testability for no gain,
  * since every value this class needs is reachable through {@link ConfigurationSection}.
  *
+ * <h2>Resolution order for {@code resource-pack.url} / {@code resource-pack.sha1}</h2>
+ *
+ * <p>A non-empty value in {@code config.yml} always wins -- an explicit operator override. An
+ * empty value falls back to {@link PackDefaults}, the URL/SHA-1 the plugin's own release baked
+ * into itself (see that class). Only if the winning value is <em>still</em> empty -- a local dev
+ * build with no {@code -Dredstone.pack.sha1} -- does this mean "not configured", exactly as it did
+ * before built-in defaults existed. This is what lets a plugin upgrade ship its own matching pack
+ * with zero operator action, while still letting an operator who has deliberately pinned a
+ * different pack keep it.
+ *
  * <h2>Validation philosophy</h2>
  *
  * <p>This class never throws for a bad config value and never prevents the plugin from enabling.
- * An empty {@code url}/{@code sha1} is the shipped "not configured yet" state and logs at INFO.
- * Any other invalid value logs a WARNING naming the key and the reason, and disables
- * {@link #packDeliveryEnabled()}. See {@link #from(ConfigurationSection, Logger)} for the specific
- * rules.
+ * An empty resolved {@code url}/{@code sha1} is the "not configured, and no built-in default
+ * either" state and logs at INFO. Any other invalid value logs a WARNING naming the key and the
+ * reason, and disables {@link #packDeliveryEnabled()}. See {@link #from(ConfigurationSection,
+ * Logger)} for the specific rules.
  */
 public record RedstoneStuffConfig(
         boolean resourcePackEnabled,
@@ -94,29 +104,53 @@ public record RedstoneStuffConfig(
     private static final String DEFAULT_PROMPT = "Redstone Stuff adds custom item textures.";
 
     /**
-     * Reads and validates every key documented in the shipped {@code config.yml}, logs the result,
-     * and returns an immutable snapshot. Missing keys fall back to the same defaults the shipped
-     * file uses; missing sections behave exactly like missing keys, since {@link
-     * ConfigurationSection#getBoolean(String, boolean)} and {@link ConfigurationSection#getString(String,
-     * String)} resolve dotted paths through absent nested sections without throwing.
+     * Convenience overload that loads {@link PackDefaults} from the classpath. This is what the
+     * plugin's own main class calls; use {@link #from(ConfigurationSection, Logger, PackDefaults)}
+     * in tests that need to control the built-in fallback without depending on Maven's resource
+     * filtering having run.
+     */
+    public static RedstoneStuffConfig from(ConfigurationSection config, Logger logger) {
+        return from(config, logger, PackDefaults.load(logger));
+    }
+
+    /**
+     * Reads and validates every key documented in the shipped {@code config.yml}, resolves
+     * {@code resource-pack.url}/{@code .sha1} against {@code defaults} (see the class javadoc for
+     * the resolution order), logs the result, and returns an immutable snapshot. Missing keys fall
+     * back to the same defaults the shipped file uses; missing sections behave exactly like missing
+     * keys, since {@link ConfigurationSection#getBoolean(String, boolean)} and {@link
+     * ConfigurationSection#getString(String, String)} resolve dotted paths through absent nested
+     * sections without throwing.
      *
      * @param config the root section to read {@code resource-pack.*}, {@code geyser.*}, and
      *     {@code items.*} keys from -- typically a plugin's {@code FileConfiguration}, or a
      *     {@code YamlConfiguration} loaded directly from a string in tests
-     * @param logger where INFO (unconfigured) and WARNING (invalid) messages are written
+     * @param logger where INFO (unconfigured) and WARNING (invalid or stale) messages are written
+     * @param defaults the plugin's built-in fallback URL/SHA-1, used only where {@code config}
+     *     leaves the corresponding value empty
      */
-    public static RedstoneStuffConfig from(ConfigurationSection config, Logger logger) {
+    public static RedstoneStuffConfig from(
+            ConfigurationSection config, Logger logger, PackDefaults defaults) {
         Objects.requireNonNull(config, "config must not be null");
         Objects.requireNonNull(logger, "logger must not be null");
+        Objects.requireNonNull(defaults, "defaults must not be null");
 
         boolean resourcePackEnabled = config.getBoolean("resource-pack.enabled", true);
-        String resourcePackUrl = config.getString("resource-pack.url", "");
-        String resourcePackSha1 = config.getString("resource-pack.sha1", "");
+        String configUrl = config.getString("resource-pack.url", "");
+        String configSha1 = config.getString("resource-pack.sha1", "");
         boolean resourcePackRequired = config.getBoolean("resource-pack.required", false);
         String resourcePackPrompt = config.getString("resource-pack.prompt", DEFAULT_PROMPT);
         boolean geyserInstallAssets = config.getBoolean("geyser.install-assets", true);
         boolean redstoneSwordEnabled = config.getBoolean("items.redstone-sword.enabled", true);
         boolean redstoneSwordRecipeEnabled = config.getBoolean("items.redstone-sword.recipe", true);
+
+        boolean urlOverridden = configUrl != null && !configUrl.isEmpty();
+        boolean sha1Overridden = configSha1 != null && !configSha1.isEmpty();
+
+        String resourcePackUrl = urlOverridden ? configUrl : defaults.url();
+        String resourcePackSha1 = sha1Overridden ? configSha1 : defaults.sha1();
+
+        warnIfOverrideLooksStale(sha1Overridden, configSha1, defaults.sha1(), logger);
 
         boolean urlEmpty = resourcePackUrl == null || resourcePackUrl.isEmpty();
         boolean sha1Empty = resourcePackSha1 == null || resourcePackSha1.isEmpty();
@@ -141,9 +175,35 @@ public record RedstoneStuffConfig(
     }
 
     /**
-     * Rule 3: an empty {@code url} or {@code sha1} is the documented "not configured yet" state,
-     * not an error -- log at INFO, never WARNING, so an operator who has not configured a pack yet
-     * does not see a scary message on every boot.
+     * An operator override is never replaced -- it always wins over the built-in default, even
+     * when it looks stale. But a {@code config.yml} {@code sha1} that differs from this plugin
+     * version's built-in hash is exactly the shape of a server that was upgraded from an earlier
+     * release and never cleared its old pin, so it gets a WARNING naming the actionable fix rather
+     * than silent use. Only compares when a built-in default actually exists (a local dev build's
+     * empty default is not "stale", it is simply absent).
+     */
+    private static void warnIfOverrideLooksStale(
+            boolean sha1Overridden, String configSha1, String defaultSha1, Logger logger) {
+        if (sha1Overridden
+                && defaultSha1 != null
+                && !defaultSha1.isEmpty()
+                && !configSha1.equals(defaultSha1)) {
+            logger.warning("resource-pack.sha1 in config.yml ('" + configSha1 + "') differs from "
+                    + "this plugin version's built-in pack hash ('" + defaultSha1 + "'); the "
+                    + "configured value may be stale for this version. It still wins -- an explicit "
+                    + "operator setting is never overridden -- but if it was left over from an "
+                    + "earlier release, clearing both resource-pack.url and resource-pack.sha1 in "
+                    + "config.yml adopts this version's built-in pack automatically.");
+        }
+    }
+
+    /**
+     * Rule 3: an empty <em>resolved</em> {@code url} or {@code sha1} -- meaning both
+     * {@code config.yml} and the built-in {@link PackDefaults} left it empty, e.g. a local dev
+     * build with no {@code -Dredstone.pack.sha1} -- is the documented "not configured at all"
+     * state, not an error. Log at INFO, never WARNING, so an operator who has not overridden
+     * anything, on a build that also has no built-in pack, does not see a scary message on every
+     * boot.
      */
     private static void logUnconfigured(boolean urlEmpty, boolean sha1Empty, Logger logger) {
         if (urlEmpty && sha1Empty) {

@@ -7,7 +7,13 @@
 # whose pack.mcmeta is nested one level down (e.g. inside a "pack/" folder in the zip) is silently
 # invalid to the Minecraft client.
 pack_directory = 'src/main/resources/pack'
-output_file_path = 'target/packsquash-pack.zip'
+
+# Deliberately OUTSIDE target/. build.yml now runs PackSquash BEFORE the Maven build, computes this
+# zip's SHA-1, and feeds it back into `mvn ... -Dredstone.pack.sha1=<hash> clean verify` so the
+# shipped JAR bakes in its own matching pack URL and hash (see pack-defaults.properties). That
+# build starts with `clean`, which deletes target/ -- so this output must live somewhere `clean`
+# does not reach, or the very next step would destroy it.
+output_file_path = 'pack-dist/packsquash-pack.zip'
 
 # PackSquash (as of v0.4.1, the latest release, and confirmed still true on its master branch)
 # hard-requires a legacy "pack_format" integer key in pack.mcmeta and aborts with "Missing

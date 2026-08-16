@@ -32,25 +32,18 @@ jobs:
           java-version: '25'
           cache: maven
 
-      - name: Build
-        run: mvn --batch-mode --no-transfer-progress clean verify
-
-      # Generated from inside target/ so the manifest records bare filenames. Piping
-      # `find target ...` straight into sha256sum records `target/<name>.jar`, and release assets
-      # download into a flat directory -- so a target/-prefixed entry makes `sha256sum --check`
-      # fail to locate the file and the release cannot pass gate 9 verification.
-      - name: Generate checksums
-        run: |
-          cd target && find . -maxdepth 1 -name '*.jar' ! -name 'original-*' -printf '%f\0' \
-            | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
+      # help:evaluate reads the POM without compiling or packaging anything, so the version is
+      # available before either the pack (below) or the JAR (further down) exist -- both of their
+      # published filenames need it.
       - name: Determine project version
         id: version
         run: |
           VERSION=$(mvn --batch-mode --no-transfer-progress -q help:evaluate \
             -Dexpression=project.version -DforceStdout)
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare PackSquash output directory
+        run: mkdir -p pack-dist
 
       # PackSquash is AGPL-3.0, the same licence as this project, and runs as a separate process
       # invoked by the action (not linked into our code), so there is no linking concern. Pinned
@@ -62,35 +55,69 @@ jobs:
       # there for why: PackSquash v0.4.1 hard-requires the legacy "pack_format" key our pack.mcmeta
       # correctly omits (Minecraft 26.1.x replaced it with min_format/max_format), and has no other
       # way to opt out of that requirement.
+      #
+      # Runs BEFORE the Maven build now (and writes to pack-dist/, outside target/ -- see
+      # packsquash-options.toml) to solve a chicken-and-egg problem: the pack's real SHA-1 can only
+      # be computed after PackSquash rewrites the zip, but that hash also needs to be baked into
+      # the JAR's built-in fallback (pack-defaults.properties) during `mvn package`, which used to
+      # run first. Hashing the optimised zip here and re-invoking Maven with -Dredstone.pack.sha1
+      # below breaks the cycle.
       - name: Optimise Java resource pack with PackSquash
         uses: ComunidadAylas/PackSquash-action@v4
         with:
           packsquash_version: v0.4.1
           options: packsquash-options.toml
 
-      # PackSquash writes its optimised zip to target/packsquash-pack.zip (see
-      # packsquash-options.toml). Rename it to the versioned filename the release publishes, then
-      # hash it -- the SHA-1 must be computed from these exact optimised bytes, never from the
-      # pre-PackSquash contents, because PackSquash rewrites them.
+      # The SHA-1 must be computed from these exact optimised bytes, never from the pre-PackSquash
+      # contents, because PackSquash rewrites them.
       #
       # Why the SHA-1 matters: the Minecraft client caches a downloaded resource pack under
       # downloads/<pack-id>/<declared-sha1> and, on a hash match, makes no HTTP request at all. So
       # a pack whose contents change without its declared SHA-1 changing leaves returning players
       # on the stale pack indefinitely, silently, with nothing in the server log. Our download URL
-      # carries the release tag, so each version gets both a new URL and a new hash -- but that
-      # hash has to be computed from the exact bytes that get published, i.e. after PackSquash.
-      - name: Package and hash the resource pack
+      # carries the release tag, so each version gets both a new URL and a new hash.
+      - name: Hash the resource pack
+        id: pack_hash
+        run: |
+          set -euo pipefail
+          SHA1=$(sha1sum pack-dist/packsquash-pack.zip | cut -d' ' -f1)
+          echo "Resource pack SHA-1: ${SHA1}"
+          echo "sha1=${SHA1}" >> "$GITHUB_OUTPUT"
+
+      # Feeds the hash computed above into pack-defaults.properties (Maven-filtered; see that file
+      # and org.xpfarm.redstonestuff.config.PackDefaults / RedstoneStuffConfig) so the shipped JAR
+      # carries its own matching pack URL and hash with zero operator configuration required. A
+      # plain local `mvn clean verify` with no -D (e.g. a contributor's own machine) leaves
+      # redstone.pack.sha1 empty, which RedstoneStuffConfig treats exactly like an unconfigured
+      # value: pack delivery disabled, logged at INFO, never a warning.
+      - name: Build
+        run: |
+          mvn --batch-mode --no-transfer-progress \
+            "-Dredstone.pack.sha1=${{ steps.pack_hash.outputs.sha1 }}" clean verify
+
+      # Move the already-optimised, already-hashed pack into target/ under its published, versioned
+      # filename, and write its .sha1 sidecar -- the exact same hash that was just baked into the
+      # JAR above, so `url` and `sha1` always come from the same build and can never mismatch.
+      - name: Package the resource pack
         id: pack
         run: |
           set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
           PACK_ZIP="target/redstone-stuff-pack-${VERSION}.zip"
-          mv target/packsquash-pack.zip "${PACK_ZIP}"
-          SHA1=$(sha1sum "${PACK_ZIP}" | cut -d' ' -f1)
-          echo "Resource pack SHA-1: ${SHA1}"
-          printf '%s' "${SHA1}" > "${PACK_ZIP}.sha1"
+          mv pack-dist/packsquash-pack.zip "${PACK_ZIP}"
+          printf '%s' "${{ steps.pack_hash.outputs.sha1 }}" > "${PACK_ZIP}.sha1"
           echo "zip=${PACK_ZIP}" >> "$GITHUB_OUTPUT"
           echo "sha1_file=${PACK_ZIP}.sha1" >> "$GITHUB_OUTPUT"
+
+      # Generated from inside target/ so the manifest records bare filenames. Piping
+      # `find target ...` straight into sha256sum records `target/<name>.jar`, and release assets
+      # download into a flat directory -- so a target/-prefixed entry makes `sha256sum --check`
+      # fail to locate the file and the release cannot pass gate 9 verification.
+      - name: Generate checksums
+        run: |
+          cd target && find . -maxdepth 1 -name '*.jar' ! -name 'original-*' -printf '%f\0' \
+            | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7

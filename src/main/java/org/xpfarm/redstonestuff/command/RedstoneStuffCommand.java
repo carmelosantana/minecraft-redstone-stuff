@@ -24,7 +24,9 @@ import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.xpfarm.redstonestuff.RedstoneStuffPlugin;
+import org.xpfarm.redstonestuff.config.RedstoneStuffConfig;
 import org.xpfarm.redstonestuff.item.ItemRegistry;
+import org.xpfarm.redstonestuff.item.RedstoneSword;
 
 /**
  * The Bukkit-facing half of {@code /redstonestuff}: a thin dispatcher over {@link
@@ -86,6 +88,12 @@ public final class RedstoneStuffCommand implements CommandExecutor, TabCompleter
             return;
         }
 
+        if (!isItemEnabled(plugin.getRedstoneStuffConfig(), give.itemId())) {
+            sender.sendMessage(error(
+                    "Item '" + give.itemId() + "' is disabled in the configuration."));
+            return;
+        }
+
         Player target;
         if (give.target() != null) {
             Player online = Bukkit.getPlayerExact(give.target());
@@ -112,7 +120,8 @@ public final class RedstoneStuffCommand implements CommandExecutor, TabCompleter
         }
 
         Map<Integer, ItemStack> leftover = target.getInventory().addItem(item);
-        if (!leftover.isEmpty()) {
+        boolean droppedAny = !leftover.isEmpty();
+        if (droppedAny) {
             for (ItemStack remaining : leftover.values()) {
                 target.getWorld().dropItemNaturally(target.getLocation(), remaining);
             }
@@ -122,8 +131,35 @@ public final class RedstoneStuffCommand implements CommandExecutor, TabCompleter
             sender.sendMessage(success("Gave " + give.itemId() + " to " + target.getName() + "."));
         }
         if (!target.equals(sender)) {
-            target.sendMessage(success("You received a " + give.itemId() + "."));
+            if (droppedAny) {
+                target.sendMessage(warning("Your inventory is full; a " + give.itemId()
+                        + " was dropped at your location instead."));
+            } else {
+                target.sendMessage(success("You received a " + give.itemId() + "."));
+            }
         }
+    }
+
+    /**
+     * Whether {@code itemId} is available to be given out at all, per {@link
+     * RedstoneStuffConfig#redstoneSwordEnabled()}. Deliberately a small, hardcoded mapping rather
+     * than a general per-item config framework: {@link RedstoneSword#ID} is the only item with a
+     * dedicated {@code enabled} flag today, and this is not the place to speculatively build one
+     * for items that do not exist yet. Any other id defaults to enabled, since {@link
+     * RedstoneStuffCommandParser#parse(String[])} already refuses any id {@link ItemRegistry} does
+     * not recognise before this is reached.
+     *
+     * <p>Deliberately independent of {@link RedstoneStuffConfig#redstoneSwordRecipeEnabled()}:
+     * that flag only gates whether the sword is craftable ({@code
+     * RedstoneStuffPlugin.applyRecipeRegistration()}), not whether it exists. {@code enabled:
+     * false} withdraws the item entirely (no recipe, and refused here); {@code enabled: true,
+     * recipe: false} leaves it givable but not craftable.
+     */
+    static boolean isItemEnabled(RedstoneStuffConfig config, String itemId) {
+        if (RedstoneSword.ID.equals(itemId)) {
+            return config.redstoneSwordEnabled();
+        }
+        return true;
     }
 
     private void handlePack(CommandSender sender) {

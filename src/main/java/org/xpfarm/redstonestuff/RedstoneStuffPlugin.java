@@ -97,6 +97,12 @@ public final class RedstoneStuffPlugin extends JavaPlugin {
         return packDeliveryListener;
     }
 
+    /** The current validated config snapshot, for callers (such as {@code /redstonestuff give})
+     *  that need to consult item-level flags like {@link RedstoneStuffConfig#redstoneSwordEnabled()}. */
+    public RedstoneStuffConfig getRedstoneStuffConfig() {
+        return config;
+    }
+
     private void applyRecipeRegistration() {
         if (config.redstoneSwordEnabled() && config.redstoneSwordRecipeEnabled()) {
             RedstoneSwordRecipe.register(this);

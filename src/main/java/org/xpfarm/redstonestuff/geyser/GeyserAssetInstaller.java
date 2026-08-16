@@ -269,9 +269,19 @@ public final class GeyserAssetInstaller {
                     Files.move(tempFile, targetFile, StandardCopyOption.REPLACE_EXISTING);
                 }
             } finally {
-                // No-op if the move above already succeeded; cleans up the temp file on any
-                // failure path so we don't leak *.mcpack.tmp files in packs/.
-                Files.deleteIfExists(tempFile);
+                // Best-effort cleanup only: after a successful move above, tempFile no longer
+                // exists (it was renamed to targetFile), so this is a harmless no-op. But a
+                // finally block runs even when the try above completed successfully, so letting a
+                // cleanup IOException escape from here would replace a *successful* install with
+                // a caught exception below reporting install failure, and skip removeStalePacks()
+                // for an install that actually succeeded. Cleanup failure is swallowed -- logged,
+                // not propagated -- so it can never masquerade as an install failure.
+                try {
+                    Files.deleteIfExists(tempFile);
+                } catch (IOException e) {
+                    logger.warning("Failed to clean up temporary file " + tempFile
+                            + " after installing the Bedrock resource pack: " + e);
+                }
             }
 
             // Only remove older-versioned packs now that the new one is confirmed on disk.

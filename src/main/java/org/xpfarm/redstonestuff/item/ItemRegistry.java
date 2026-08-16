@@ -38,8 +38,17 @@ public final class ItemRegistry {
 
     private ItemRegistry() {}
 
-    /** The factory registered for {@code id}, or empty if no item is registered under it. */
+    /**
+     * The factory registered for {@code id}, or empty if no item is registered under it -- or if
+     * {@code id} is {@code null}. {@code DEFINITIONS} is a {@link Map#of} instance, whose {@code
+     * get} throws {@link NullPointerException} on a {@code null} key rather than returning {@code
+     * null}, so {@code null} is checked explicitly first to keep this method's documented "empty
+     * for an unregistered id" contract for every {@code String} input, including {@code null}.
+     */
     public static Optional<Supplier<ItemStack>> factory(String id) {
+        if (id == null) {
+            return Optional.empty();
+        }
         return Optional.ofNullable(DEFINITIONS.get(id));
     }
 

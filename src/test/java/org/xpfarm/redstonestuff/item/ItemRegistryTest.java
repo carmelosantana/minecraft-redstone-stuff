@@ -33,6 +33,14 @@ final class ItemRegistryTest {
     }
 
     @Test
+    void nullIdReturnsEmptyRatherThanThrowing() {
+        // DEFINITIONS is a Map.of(...), whose get(null) throws NullPointerException rather than
+        // returning null -- factory() must guard against that to keep its documented contract.
+        assertFalse(ItemRegistry.factory(null).isPresent());
+        assertFalse(ItemRegistry.create(null).isPresent());
+    }
+
+    @Test
     void knownIdReturnsPresentFactory() {
         assertTrue(ItemRegistry.factory(RedstoneSword.ID).isPresent());
     }

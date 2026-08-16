@@ -20,15 +20,28 @@ import org.junit.jupiter.api.Test;
  * server needed.
  *
  * <p>{@link RedstoneSwordRecipe#build(org.bukkit.plugin.Plugin)}, {@link
- * RedstoneSwordRecipe#key(org.bukkit.plugin.Plugin)}, {@link
  * RedstoneSwordRecipe#register(org.bukkit.plugin.Plugin)}, and {@link
  * RedstoneSwordRecipe#unregister(org.bukkit.plugin.Plugin)} are <strong>not</strong> covered here:
- * all four need either a real {@link org.bukkit.plugin.Plugin} (to derive a {@link
- * org.bukkit.NamespacedKey}) or a running server (to construct the {@link
+ * all three need either a real {@link org.bukkit.plugin.Plugin} (to construct a {@link
+ * org.bukkit.Server} to register against) or a running server (to construct the {@link
  * org.bukkit.inventory.ShapedRecipe} via {@link RedstoneSword#build()}), and there is no MockBukkit
  * dependency in this project to fabricate either. They are exercised at gate 7a on a real server.
+ *
+ * <p>{@link RedstoneSwordRecipe#key(org.bukkit.plugin.Plugin)}, by contrast, <strong>is</strong>
+ * covered: it no longer derives its namespace from the {@code Plugin} argument (see its javadoc),
+ * so {@link org.bukkit.NamespacedKey#NamespacedKey(String, String)} construction happens with no
+ * server needed at all, and {@code null} can stand in for the unused {@code Plugin} parameter.
  */
 final class RedstoneSwordRecipeTest {
+
+    @Test
+    void keyUsesTheExplicitRedstoneStuffNamespace() {
+        // Must read "redstone_stuff:redstone_sword", not "redstonestuff:redstone_sword" -- the
+        // latter is what NamespacedKey(Plugin, String) would derive from the plugin's own name
+        // "RedstoneStuff", lowercased and stripped of its underscore. The Plugin argument is
+        // unused by key(), so null is safe to pass here.
+        assertEquals("redstone_stuff:redstone_sword", RedstoneSwordRecipe.key(null).toString());
+    }
 
     @Test
     void shapeMatchesBrief() {

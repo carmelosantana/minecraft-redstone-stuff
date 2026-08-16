@@ -52,9 +52,19 @@ public final class RedstoneSwordRecipe {
 
     private RedstoneSwordRecipe() {}
 
-    /** The key this recipe is registered under: {@code <plugin-namespace>:redstone_sword}. */
+    /**
+     * The key this recipe is registered under: {@code redstone_stuff:redstone_sword}.
+     *
+     * <p>{@code plugin} is accepted (and required by {@link #build(Plugin)}'s call site) but
+     * deliberately unused here: {@link NamespacedKey#NamespacedKey(org.bukkit.plugin.Plugin,
+     * String)} would derive the namespace from the plugin's name, lowercasing "RedstoneStuff" to
+     * "redstonestuff" and dropping the underscore -- the exact pitfall {@link
+     * RedstoneSword#ITEM_ID_KEY}'s javadoc calls out. The explicit two-string constructor keeps
+     * this recipe's key on the same {@code redstone_stuff} namespace as every other key in this
+     * plugin.
+     */
     public static NamespacedKey key(Plugin plugin) {
-        return new NamespacedKey(plugin, RedstoneSword.ID);
+        return new NamespacedKey("redstone_stuff", RedstoneSword.ID);
     }
 
     /**
@@ -75,14 +85,23 @@ public final class RedstoneSwordRecipe {
      * Registers the recipe with {@code plugin}'s server, safe to call twice: the previous
      * registration under {@link #key(Plugin)} is removed first, so a config reload does not throw
      * a duplicate-key error.
+     *
+     * <p>Uses the two-arg {@code removeRecipe}/{@code addRecipe} overloads with {@code
+     * resendRecipes=true} (the single-arg overloads default to {@code false}) so a {@code
+     * /redstonestuff reload} that toggles {@code items.redstone-sword.recipe} reaches players
+     * already online, instead of leaving their recipe books stale until they relog.
      */
     public static void register(Plugin plugin) {
-        plugin.getServer().removeRecipe(key(plugin));
-        plugin.getServer().addRecipe(build(plugin));
+        plugin.getServer().removeRecipe(key(plugin), true);
+        plugin.getServer().addRecipe(build(plugin), true);
     }
 
-    /** Removes the recipe from {@code plugin}'s server, if present. Safe to call when absent. */
+    /**
+     * Removes the recipe from {@code plugin}'s server, if present. Safe to call when absent. Uses
+     * the two-arg {@code removeRecipe} overload with {@code resendRecipes=true} for the same
+     * reason {@link #register(Plugin)} does.
+     */
     public static void unregister(Plugin plugin) {
-        plugin.getServer().removeRecipe(key(plugin));
+        plugin.getServer().removeRecipe(key(plugin), true);
     }
 }

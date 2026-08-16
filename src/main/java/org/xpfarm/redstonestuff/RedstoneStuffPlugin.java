@@ -54,13 +54,6 @@ public final class RedstoneStuffPlugin extends JavaPlugin {
 
     @Override
     public void onEnable() {
-        if (config == null) {
-            // Defensive only: Paper always calls onLoad() before onEnable() for every plugin, so
-            // this should be unreachable in production. Guards against silently NPEing on the
-            // (currently untested) chance that contract is ever violated by the runtime.
-            config = RedstoneStuffConfig.from(getConfig(), getLogger());
-        }
-
         applyRecipeRegistration();
         registerDeliveryListener();
         RedstoneStuffCommand.register(this, "redstonestuff");

@@ -13,7 +13,6 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -347,15 +346,81 @@ final class GeyserAssetInstallerTest {
     }
 
     @Test
-    void nullArgumentsAreRejected(@TempDir Path pluginsDir) {
+    void nullArgumentsDoNotThrow(@TempDir Path pluginsDir) {
         Logger[] loggerHolder = new Logger[1];
-        newLogger(loggerHolder);
+        RecordingHandler handler = newLogger(loggerHolder);
 
-        assertThrows(NullPointerException.class,
-                () -> GeyserAssetInstaller.install(null, VERSION, loggerHolder[0]));
-        assertThrows(NullPointerException.class,
-                () -> GeyserAssetInstaller.install(pluginsDir, null, loggerHolder[0]));
-        assertThrows(NullPointerException.class,
-                () -> GeyserAssetInstaller.install(pluginsDir, VERSION, null));
+        // install() runs in onLoad(): it must never throw, for any input, including nulls.
+        assertDoesNotThrow(() -> GeyserAssetInstaller.install(null, VERSION, loggerHolder[0]));
+        assertDoesNotThrow(() -> GeyserAssetInstaller.install(pluginsDir, null, loggerHolder[0]));
+        // A null logger leaves nowhere safe to report the problem; still must not throw.
+        assertDoesNotThrow(() -> GeyserAssetInstaller.install(pluginsDir, VERSION, null));
+
+        // The two calls with a usable logger but a null non-logger argument must each have logged
+        // a WARNING naming the problem; the null-logger call has nothing to log to.
+        assertEquals(2, handler.level(Level.WARNING).size());
+    }
+
+    @Test
+    void failedPackWriteLeavesPreviousPackInPlace(@TempDir Path pluginsDir) throws Exception {
+        Files.createDirectories(geyserDir(pluginsDir));
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        GeyserAssetInstaller.install(pluginsDir, "0.1.0", loggerHolder[0]);
+        assertTrue(Files.exists(mcpackFile(pluginsDir, "0.1.0")), "precondition: old pack installed");
+        byte[] oldPackBytes = Files.readAllBytes(mcpackFile(pluginsDir, "0.1.0"));
+
+        // Make packs/ read-only so writing the new version's .mcpack (even to a temp file) fails.
+        Path packsDir = packsDir(pluginsDir);
+        boolean readOnlySupported = packsDir.toFile().setWritable(false);
+
+        try {
+            if (!readOnlySupported) {
+                // Some environments (e.g. running as root) ignore the write-permission bit; skip
+                // rather than assert on an unenforceable precondition.
+                return;
+            }
+
+            assertDoesNotThrow(() -> GeyserAssetInstaller.install(pluginsDir, "0.2.0", loggerHolder[0]));
+
+            // The previously-working pack must still be present and byte-for-byte unchanged --
+            // never deleted ahead of a new write that turned out to fail.
+            assertTrue(Files.exists(mcpackFile(pluginsDir, "0.1.0")),
+                    "previous working pack must remain after a failed write of the new one");
+            assertArrayEquals(oldPackBytes, Files.readAllBytes(mcpackFile(pluginsDir, "0.1.0")));
+            // And no half-written (or any) new-version pack must have been left behind.
+            assertFalse(Files.exists(mcpackFile(pluginsDir, "0.2.0")),
+                    "a failed write must not leave a new pack file behind");
+
+            assertFalse(handler.level(Level.WARNING).isEmpty(), "the failure must be logged");
+        } finally {
+            packsDir.toFile().setWritable(true);
+        }
+    }
+
+    @Test
+    void pluginVersionWithPathSeparatorIsSanitizedAndWarned(@TempDir Path pluginsDir) throws Exception {
+        Files.createDirectories(geyserDir(pluginsDir));
+        Logger[] loggerHolder = new Logger[1];
+        RecordingHandler handler = newLogger(loggerHolder);
+
+        String unsafeVersion = "1.0.0/evil";
+
+        assertDoesNotThrow(() -> GeyserAssetInstaller.install(pluginsDir, unsafeVersion, loggerHolder[0]));
+
+        Path expected = packsDir(pluginsDir).resolve("redstone-stuff-1.0.0_evil.mcpack");
+        assertTrue(Files.exists(expected), "unsafe version must be sanitized into the pack filename");
+        assertFalse(Files.exists(pluginsDir.resolve("evil.mcpack")),
+                "the path separator must never be interpreted as a real path component");
+
+        try (var packEntries = Files.list(packsDir(pluginsDir))) {
+            assertEquals(1, packEntries.count(), "exactly one, safely-named pack file written");
+        }
+
+        List<LogRecord> warnings = handler.level(Level.WARNING);
+        assertTrue(warnings.stream().anyMatch(r -> r.getMessage().contains("sanitised")
+                        && r.getMessage().contains(unsafeVersion)),
+                "a warning naming the original and sanitised version must be logged");
     }
 }

@@ -12,16 +12,18 @@ package org.xpfarm.redstonestuff.geyser;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.bukkit.configuration.InvalidConfigurationException;
@@ -57,8 +59,14 @@ import org.bukkit.configuration.file.YamlConfiguration;
  *
  * <ul>
  *   <li>No mappings file -&gt; write it (fresh install).
- *   <li>Mappings file present, no sidecar -&gt; provenance is unknown (predates this mechanism, or
- *       an operator dropped in their own file); left alone rather than guessed at.
+ *   <li>Mappings file present, no sidecar, and its content's hash does not match the bundled
+ *       resource's hash -&gt; provenance is unknown (predates this mechanism, or an operator
+ *       dropped in their own file); left alone rather than guessed at.
+ *   <li>Mappings file present, no sidecar, but its content's hash <em>does</em> match the bundled
+ *       resource's hash -&gt; almost certainly our own previous write that succeeded on the
+ *       mappings file but failed, or was interrupted, before the sidecar was written. The content
+ *       needs no change; only the sidecar is (re)written, restoring the pairing so future runs
+ *       stop treating this as unknown provenance.
  *   <li>Mappings file present, sidecar present, but the file's current hash does not match the
  *       sidecar -&gt; the file changed since we wrote it, i.e. an operator edited it; left alone.
  *   <li>Mappings file present, sidecar matches the file's current hash, and that hash also matches
@@ -117,8 +125,10 @@ public final class GeyserAssetInstaller {
      * Geyser installation is detected -- a Java-only server must never see a warning about a
      * Bedrock feature it does not use.
      *
-     * <p>Never throws. Every failure is caught, logged as a WARNING with the offending path, and
-     * swallowed so a Bedrock-asset problem can never fail plugin or server startup.
+     * <p>Never throws, for any input, including {@code null} arguments. Every failure is caught,
+     * logged as a WARNING with the offending path, and swallowed so a Bedrock-asset problem can
+     * never fail plugin or server startup. If {@code logger} itself is {@code null} there is
+     * nothing safe to log to, so this method does nothing at all rather than throw.
      *
      * @param pluginsDirectory the server's {@code plugins/} directory -- our own plugin's data
      *     folder's parent -- searched for a Geyser data folder next to our own
@@ -127,9 +137,17 @@ public final class GeyserAssetInstaller {
      * @param logger where INFO and WARNING messages are written
      */
     public static void install(Path pluginsDirectory, String pluginVersion, Logger logger) {
-        Objects.requireNonNull(pluginsDirectory, "pluginsDirectory must not be null");
-        Objects.requireNonNull(pluginVersion, "pluginVersion must not be null");
-        Objects.requireNonNull(logger, "logger must not be null");
+        if (logger == null) {
+            // No safe place to report the problem -- and this method must never throw -- so do
+            // nothing.
+            return;
+        }
+        if (pluginsDirectory == null || pluginVersion == null) {
+            logger.warning("GeyserAssetInstaller.install() called with a null argument "
+                    + "(pluginsDirectory=" + pluginsDirectory + ", pluginVersion=" + pluginVersion
+                    + "); skipping Bedrock asset installation.");
+            return;
+        }
 
         try {
             Optional<Path> geyserDirectory = locateGeyserDirectory(pluginsDirectory);
@@ -179,7 +197,18 @@ public final class GeyserAssetInstaller {
 
             if (Files.exists(mappingsFile)) {
                 if (!Files.exists(hashFile)) {
-                    // Unknown provenance: could be an operator's own file. Never guess.
+                    // No sidecar. Rather than assume "unknown provenance" outright, check whether
+                    // the on-disk content already byte-matches what we would write: if it does,
+                    // this is almost certainly our own previous run, which wrote the mappings file
+                    // successfully but then failed (or was interrupted) before writing the
+                    // sidecar. In that case the content needs no change -- only the sidecar is
+                    // missing -- so we restore just the sidecar and stop, instead of leaving this
+                    // pairing broken forever. If the content does not match, we genuinely cannot
+                    // tell whether this is an operator's own file, so it is left alone.
+                    String onDiskHash = sha256Hex(Files.readAllBytes(mappingsFile));
+                    if (onDiskHash.equals(bundledHash)) {
+                        Files.writeString(hashFile, bundledHash);
+                    }
                     return;
                 }
                 String recordedHash = Files.readString(hashFile).strip();
@@ -209,7 +238,8 @@ public final class GeyserAssetInstaller {
 
     private static void installPack(Path geyserDir, String pluginVersion, Logger logger) {
         Path packsDir = geyserDir.resolve("packs");
-        String targetFilename = MCPACK_PREFIX + pluginVersion + MCPACK_SUFFIX;
+        String safeVersion = sanitizePluginVersion(pluginVersion, logger);
+        String targetFilename = MCPACK_PREFIX + safeVersion + MCPACK_SUFFIX;
         Path targetFile = packsDir.resolve(targetFilename);
 
         try {
@@ -221,11 +251,65 @@ public final class GeyserAssetInstaller {
             }
 
             byte[] packBytes = buildMcpackBytes();
+
+            // Write the new pack to a temp file in the same directory first, and only move it
+            // into place -- atomically, where the filesystem supports it -- once the write is
+            // confirmed to have succeeded. This guarantees Geyser (which just scans packs/) never
+            // sees a partially written .mcpack, and that stale packs are only removed once the
+            // replacement has actually landed: if the write fails, the previous, working pack (if
+            // any) is untouched.
+            Path tempFile = Files.createTempFile(packsDir, MCPACK_PREFIX, ".mcpack.tmp");
+            try {
+                Files.write(tempFile, packBytes);
+                try {
+                    Files.move(tempFile, targetFile, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    // Filesystem doesn't support an atomic rename (e.g. across filesystem
+                    // boundaries) -- fall back to a plain move rather than letting this propagate.
+                    Files.move(tempFile, targetFile, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                // No-op if the move above already succeeded; cleans up the temp file on any
+                // failure path so we don't leak *.mcpack.tmp files in packs/.
+                Files.deleteIfExists(tempFile);
+            }
+
+            // Only remove older-versioned packs now that the new one is confirmed on disk.
             removeStalePacks(packsDir, targetFilename, logger);
-            Files.write(targetFile, packBytes);
         } catch (IOException e) {
             logger.warning("Failed to install Bedrock resource pack at " + targetFile + ": " + e);
         }
+    }
+
+    /**
+     * Guards against a version string that would otherwise be interpolated verbatim into a
+     * filename. Not attacker-controlled today -- {@code pluginVersion} comes from build metadata
+     * -- but this is a cheap, defensive check. Path separators or a null byte would let the
+     * "filename" escape {@code packs/}; anything else outside a conservative allow-list is
+     * replaced rather than risking an invalid or surprising filename on any target filesystem.
+     */
+    private static String sanitizePluginVersion(String pluginVersion, Logger logger) {
+        if (pluginVersion.chars().allMatch(GeyserAssetInstaller::isSafeVersionChar)
+                && !pluginVersion.isEmpty()
+                && !pluginVersion.equals(".")
+                && !pluginVersion.equals("..")) {
+            return pluginVersion;
+        }
+
+        String sanitized = pluginVersion.chars()
+                .mapToObj(c -> isSafeVersionChar(c) ? String.valueOf((char) c) : "_")
+                .collect(Collectors.joining());
+        if (sanitized.isEmpty() || sanitized.equals(".") || sanitized.equals("..")) {
+            sanitized = "unknown";
+        }
+        logger.warning("Plugin version \"" + pluginVersion + "\" contains characters unsafe for a "
+                + "filename; sanitised to \"" + sanitized + "\" for the Bedrock pack filename.");
+        return sanitized;
+    }
+
+    private static boolean isSafeVersionChar(int c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                || c == '.' || c == '-' || c == '_' || c == '+';
     }
 
     private static void removeStalePacks(Path packsDir, String currentFilename, Logger logger)

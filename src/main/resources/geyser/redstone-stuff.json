@@ -1,0 +1,19 @@
+{
+  "format_version": 2,
+  "items": {
+    "minecraft:diamond_sword": [
+      {
+        "type": "definition",
+        "model": "redstone_stuff:redstone_sword",
+        "bedrock_identifier": "redstone_stuff:redstone_sword",
+        "display_name": "Redstone Sword",
+        "bedrock_options": {
+          "icon": "redstone_sword",
+          "display_handheld": true,
+          "creative_category": "equipment",
+          "allow_offhand": true
+        }
+      }
+    ]
+  }
+}

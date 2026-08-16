@@ -6,7 +6,7 @@ Copy this file for one plugin and replace every `<...>` field. Leave an unchecke
 - Slug: `redstone-stuff`
 - Repository: `carmelosantana/minecraft-redstone-stuff`
 - Owner: `Carmelo Santana`
-- Target version: `0.1.2`
+- Target version: `0.1.3`
 - Paper version: `26.1.2 build 74`
 - Java version: `25`
 - Updater destination: `redstone-stuff.jar`

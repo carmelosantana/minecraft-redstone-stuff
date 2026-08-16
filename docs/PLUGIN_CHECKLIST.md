@@ -172,28 +172,149 @@ config values requiring an operator are a public pack URL and its public SHA-1, 
 
 ## 4. Compatibility
 
-- [ ] Java 25/Paper 26.1.2 build 74 compile succeeds and `plugin.yml` uses `api-version: '26.1'`, matching the API compiled against (see `PLUGIN_LIFECYCLE.md` §4 — a lower value opts the JAR into Paper's `Commodore` bytecode rewrites).
-- [ ] Hard dependencies, soft dependencies, optional APIs, and load ordering were reviewed and declared.
-- [ ] Geyser/Floodgate/ViaVersion review covers Bedrock-safe input, UI, inventory, identity, and protocol behavior.
+- [x] Java 25/Paper 26.1.2 build 74 compile succeeds and `plugin.yml` uses `api-version: '26.1'`, matching the API compiled against (see `PLUGIN_LIFECYCLE.md` §4 — a lower value opts the JAR into Paper's `Commodore` bytecode rewrites).
+- [x] Hard dependencies, soft dependencies, optional APIs, and load ordering were reviewed and declared.
+- [x] Geyser/Floodgate/ViaVersion review covers Bedrock-safe input, UI, inventory, identity, and protocol behavior.
+
+**Evidence (2026-08-16).** Compiles clean with `release 25` against `paper-api
+26.1.2.build.74-stable`; `plugin.yml` declares `api-version: '26.1'`, asserted as a `String` by
+`PluginDescriptorTest`.
+
+**Dependencies: none, hard or soft, and the absence is deliberate and load-bearing.** Geyser reads
+its `custom_mappings/` directory during its own `onEnable`; a `depend` or `softdepend` constrains
+only *enable* order, which is the wrong phase, and would guarantee the mappings arrive one restart
+late. The plugin writes them in `onLoad()` instead, which Paper runs for every plugin before any
+`onEnable()`. `PluginDescriptorTest#pluginYmlDeclaresNoDependencies` asserts the absence with that
+reasoning attached, so a future "fix" fails loudly. **This ordering was empirically confirmed at
+gate 7a** — see §7 — not merely reasoned about.
+
+No Geyser Maven dependency: Bedrock support ships as a mappings JSON file rather than through
+`GeyserDefineCustomItemsEvent`, avoiding both the confirmed bug where `@Subscribe` silently does
+not fire in Spigot plugins (GeyserMC/Geyser#3694) and any registry-init timing assumption. No
+Floodgate Maven dependency: a reflective boolean `isBedrockPlayer` check is adequate.
+
+**Cross-play review.** Bedrock players are explicitly skipped by pack delivery (Geyser serves them
+its own pack; a Java pack URL is meaningless to a Bedrock client). Floodgate detection resolves
+lazily on first use rather than at construction — an eager check could latch "no Floodgate" before
+Floodgate enabled, since we intentionally declare no dependency on it. No forms, no inventory UI,
+no chat input, so no Bedrock input-modality concerns. ViaVersion started cleanly alongside at
+gate 7a. The item is cosmetic and carries no attribute modifiers, which also sidesteps Geyser's
+inability to apply custom item attributes for Bedrock players (Geyser#6266).
 
 ## 5. External services
 
-- [ ] External integrations are disabled by default or require explicit configuration and have bounded timeouts.
-- [ ] Ollama/Umami-style external endpoints are optional and failure-tolerant when applicable.
-- [ ] Endpoint failure cannot fail server/plugin startup, and diagnostics redact secrets.
+- [x] External integrations are disabled by default or require explicit configuration and have bounded timeouts.
+- [x] Ollama/Umami-style external endpoints are optional and failure-tolerant when applicable.
+- [x] Endpoint failure cannot fail server/plugin startup, and diagnostics redact secrets.
+
+**Evidence (2026-08-16).** **The plugin makes no outbound network calls of any kind**, so this gate
+is satisfied by construction rather than by mitigation. The resource pack is fetched by the
+*client* from a URL the operator configures; the server never retrieves it. There is no Ollama,
+Umami, or other integration.
+
+The two operator-supplied values (`resource-pack.url`, `resource-pack.sha1`) are validated at load
+and both ship empty; an invalid value logs a WARNING and disables pack delivery without throwing,
+and the empty default logs INFO rather than a warning so an unconfigured server is not noisy. No
+secret-bearing values exist to redact — a pack URL and its SHA-1 are public by nature.
 
 ## 6. Tests and build
 
-- [ ] Unit tests cover separable logic, configuration, serialization, permissions, and failure paths where applicable.
-- [ ] `PluginDescriptorTest` parses `plugin.yml` and `config.yml` with SnakeYAML and asserts `name`, `main`, a `String`-typed `api-version`, a fully-substituted `version`, every command the code looks up, every permission the code checks, and the declared soft dependencies.
-- [ ] `mvn --batch-mode --no-transfer-progress clean verify` succeeds.
-- [ ] The shaded releasable JAR and embedded `plugin.yml` were inspected; `original-*` JARs are excluded.
+- [x] Unit tests cover separable logic, configuration, serialization, permissions, and failure paths where applicable.
+- [x] `PluginDescriptorTest` parses `plugin.yml` and `config.yml` with SnakeYAML and asserts `name`, `main`, a `String`-typed `api-version`, a fully-substituted `version`, every command the code looks up, every permission the code checks, and the declared soft dependencies.
+- [x] `mvn --batch-mode --no-transfer-progress clean verify` succeeds.
+- [x] The shaded releasable JAR and embedded `plugin.yml` were inspected; `original-*` JARs are excluded.
+
+**Evidence (2026-08-16).** `mvn --batch-mode --no-transfer-progress clean verify` → **BUILD
+SUCCESS, 102 tests, 0 failures**. Releasable JAR `target/redstone-stuff-0.1.0.jar`; the embedded
+`plugin.yml` reads `name: RedstoneStuff`, `version: '0.1.0'` (Maven property substituted),
+`main: org.xpfarm.redstonestuff.RedstoneStuffPlugin`, `api-version: '26.1'`. Nothing is shaded in —
+the only compile dependency is `provided`-scope `paper-api`, so no server API is bundled and no
+third-party library is either.
+
+`PluginDescriptorTest` additionally asserts the **absence** of `depend`/`softdepend`, which is the
+inverse of the template's usual assertion and is deliberate (see §4).
+
+Test coverage is concentrated where it can be real without a server. **This project has no
+MockBukkit and deliberately did not add one**, so Bukkit-facing code (the command executor, the
+join listener, `ItemStack` construction) is not unit-tested; that is a declared gap, not an
+oversight, and those paths were exercised at gate 7a instead. What *is* tested:
+
+- config parsing and every validation rule, including the derived-invariant guard (12 tests)
+- the Geyser installer end to end against a `@TempDir`, including zip-root placement, write-if-
+  absent-or-stale, stale-pack cleanup, failure isolation, and version sanitisation (19 tests)
+- command argument parsing and the item-enabled gate (20 tests)
+- the Adventure `ResourcePackRequest` builder, pinning `.replace(false)` (14 tests)
+- **cross-file asset consistency** (16 tests) — `pack.mcmeta` format 84 with no removed
+  `supported_formats` key, the item-definition → model → texture chain, PNG square-and-
+  power-of-two, the Geyser mapping's `format_version` 2 and `display_handheld: true`, the
+  four-way Bedrock icon/texture name contract, distinct manifest UUIDs, Java/Bedrock texture
+  byte-identity, and the Bedrock manifest version matching the POM version
+
+That last group is the highest-value set here: nothing else in the pipeline parses those files, and
+every defect they catch has the same runtime symptom — a silently missing texture.
 
 ## 7. Matrix
 
 - [ ] Fresh-volume [Legendary Java Minecraft Geyser Floodgate stack](https://github.com/TheRemote/Legendary-Java-Minecraft-Geyser-Floodgate) test covers every updater-managed plugin.
 - [ ] Each updater-managed plugin's manifest `enabled` value, default state, and expected fresh-volume behavior are recorded separately.
-- [ ] Paper, Geyser, Floodgate, and ViaVersion start successfully together.
+- [x] Paper, Geyser, Floodgate, and ViaVersion start successfully together.
+
+### 7a — single-plugin runtime verification: **PASSED** (2026-08-16)
+
+The two unticked boxes above are the **7b full-roster matrix**, which is out-of-band — triggered by
+an updater manifest change or a stack version bump, not by every development cycle — and is **not a
+prerequisite for this plugin's release**.
+
+Two fresh-volume boots of the shared rig (`scripts/test-stack.sh up` / `rcon` / `down`), the second
+re-run to confirm a fix. Evidence:
+
+- **All four plugins enabled and green** via RCON `plugins`: `floodgate`, `Geyser-Spigot`,
+  `RedstoneStuff`, `ViaVersion`. Paper logged `Done (15.725s)!`, protocol 775, and the rig
+  confirmed a real Minecraft handshake on the Java port, not merely an open TCP socket.
+- **The `onLoad()` ordering claim is now proven, not reasoned.** After the **first** boot on a
+  **fresh volume**, both Geyser assets existed:
+  `plugins/Geyser-Spigot/custom_mappings/redstone-stuff.json` (+ its `.sha256` sidecar) and
+  `plugins/Geyser-Spigot/packs/redstone-stuff-0.1.0.mcpack`.
+- **Geyser accepted the mappings**: `[Geyser-Spigot] Registered 2 custom items`. This is the
+  evidence that matters — file existence alone would not prove Geyser parsed them.
+- **The `.mcpack` structure is correct on a real server**, not just in a unit test: unzipped in the
+  container it contains `./manifest.json` at the **root** (Bedrock rejects a nested manifest),
+  plus `pack_icon.png`, `textures/item_texture.json`, `textures/items/redstone_sword.png`.
+- **Commands exercised over RCON**, every failure path returning a specific message rather than a
+  stack trace or silence: no subcommand, unknown subcommand `bogus`, `give` from console without a
+  player, `give` naming an offline player, `give` with an unknown item id (which usefully lists the
+  valid ids), `pack` from console (player-only), and `reload` (succeeded, re-registering the recipe
+  without a duplicate-key error).
+- **No exceptions, no `SEVERE`, and no secrets in the logs** across startup, command use, reload,
+  and shutdown.
+- Teardown released the slot lease cleanly on both runs.
+
+### A real defect this gate caught that no unit test could
+
+The first boot logged a WARNING that Geyser's `enable-custom-content` was not set — and three
+seconds later Geyser logged `Registered 2 custom items`. The flag *was* set: Geyser 2.11 nests it
+under a top-level `gameplay:` section, and the installer only checked the root key. A warning that
+fires on every boot of a correctly configured server is exactly the noise this plugin set out not
+to produce, and it would have trained operators to ignore the one message that matters when the
+setting really is missing. Fixed in `e453b83`, with a regression test for both the nested and root
+spellings, and re-verified on a second fresh-volume boot: warning gone, custom items still
+registered.
+
+### What this gate could NOT reach — carried to gate 12
+
+- **What either client actually renders.** No client attaches to this rig, by design: a headless
+  observer sees only the packets Geyser emitted, never what a Bedrock client drew from them. **The
+  Redstone Sword's texture is unverified on both Java and Bedrock.**
+- **Event behaviour.** `PlayerJoinEvent` and `PlayerResourcePackStatusEvent` handlers never fired —
+  no player ever joined. Resource-pack delivery, the Bedrock skip, and every pack-status branch are
+  therefore untested at runtime. Pack delivery was additionally inert because `resource-pack.url`
+  and `.sha1` ship empty by design.
+- **The crafting recipe and item identity.** No player existed to craft or hold the sword, so the
+  PDC marker, the `item_model` component on a live stack, and the recipe appearing in a recipe book
+  were not observed. **PDC survival through crafting, anvil, and grindstone remains unverified** —
+  no authoritative source was found for it during research either.
+- **`Registered 2 custom items`** — our mapping declares one definition, so it is worth confirming
+  during the play-test that the count is Geyser's own accounting and not a duplicate registration.
 - [ ] Affected commands, permissions, persistence, and configuration reload were exercised over RCON with no server-wide hot reload.
 - [ ] Ollama and Umami unavailable-endpoint tests keep the server and plugins available when applicable.
 

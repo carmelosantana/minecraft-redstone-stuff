@@ -321,7 +321,7 @@ registered.
 ## 8. CI/CD
 
 - [x] Identical standard plugin Actions workflow is installed with the required triggers, Temurin 25 build, artifact, checksum, and release behavior.
-- [ ] Successful main Actions run is recorded before tagging.
+- [x] Successful main Actions run is recorded before tagging.
 - [x] Workflow permissions contain no broader access than the documented contract.
 
 **Evidence (2026-08-16).** `.github/workflows/build.yml` installed per `GITHUB_ACTIONS.md`:
@@ -348,10 +348,46 @@ would fail CI on the very first push.
 
 ## 9. Release
 
-- [ ] Semantic version matches the POM, plugin metadata, and `v<version>` tag.
-- [ ] Successful tag Actions run and GitHub release are recorded.
-- [ ] Release contains exactly one updater-matching JAR plus `SHA256SUMS.txt` and no `original-*` JAR.
-- [ ] Downloaded release assets pass `sha256sum --check SHA256SUMS.txt`.
+- [x] Semantic version matches the POM, plugin metadata, and `v<version>` tag.
+- [x] Successful tag Actions run and GitHub release are recorded.
+- [x] Release contains exactly one updater-matching JAR plus `SHA256SUMS.txt` and no `original-*` JAR.
+- [x] Downloaded release assets pass `sha256sum --check SHA256SUMS.txt`.
+
+**Evidence (2026-08-16).**
+
+- Main-branch run **31958330386** on commit `a480b90` — `completed` / `success` — verified before
+  tagging. The tag was created on that exact commit, with a clean worktree and no divergence from
+  `origin/main`.
+- Version `0.1.0` set once in `pom.xml`; `plugin.yml` carries `version: '${project.version}'` and
+  Maven filtering resolved it to `0.1.0` in the shipped JAR (confirmed at gate 6).
+- Tag run **31958374477** — `completed` / `success`. Release
+  <https://github.com/carmelosantana/minecraft-redstone-stuff/releases/tag/v0.1.0> created by
+  `github-actions[bot]`, `draft: false`, `prerelease: false`.
+- `sha256sum --check SHA256SUMS.txt` on the downloaded assets → `redstone-stuff-0.1.0.jar: OK`.
+- No `original-*` JAR is present.
+
+**Deliberate deviation from the "exactly one JAR plus `SHA256SUMS.txt`" wording, recorded rather
+than silently taken.** The release also carries two non-JAR assets:
+
+| Asset | Purpose |
+|---|---|
+| `redstone-stuff-0.1.0.jar` | the updater-matching JAR |
+| `SHA256SUMS.txt` | checksum manifest |
+| `redstone-stuff-pack-0.1.0.zip` | the Java resource pack players download |
+| `redstone-stuff-pack-0.1.0.zip.sha1` | that pack's SHA-1, for `resource-pack.sha1` |
+
+This does not violate the updater contract: every `asset_regex` in `plugins.json` is anchored to
+`\.jar$`, so neither extra asset can ever match, and the updater still sees exactly one candidate
+JAR. The pack is a player-facing artifact, not a server-installed one — it must be reachable over
+HTTPS by the *client*, which is why it ships as a release asset rather than inside the JAR.
+
+Verified independently: the published `.sha1` (`c8a1432652c3d1a87b16aad0adb64fe6f099542c`) matches
+`sha1sum` of the published zip byte for byte, and the zip has **`pack.mcmeta` at its root** (a pack
+whose `pack.mcmeta` is nested one level down is silently invalid to the client). That hash is the
+value an operator must paste into `resource-pack.sha1`, and it is computed from the exact
+post-PackSquash bytes that are published — the client caches packs by hash and skips the download
+entirely on a match, so a hash taken before optimisation would leave every returning player on a
+stale pack with nothing in the server log.
 
 ## 10. Updater
 

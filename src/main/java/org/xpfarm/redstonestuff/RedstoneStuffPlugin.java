@@ -12,6 +12,7 @@ package org.xpfarm.redstonestuff;
 import java.nio.file.Path;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.xpfarm.redstonestuff.charge.RedstoneSwordCombatListener;
 import org.xpfarm.redstonestuff.command.RedstoneStuffCommand;
 import org.xpfarm.redstonestuff.config.RedstoneStuffConfig;
 import org.xpfarm.redstonestuff.delivery.BedrockDetector;
@@ -40,6 +41,7 @@ public final class RedstoneStuffPlugin extends JavaPlugin {
 
     private RedstoneStuffConfig config;
     private ResourcePackDeliveryListener packDeliveryListener;
+    private RedstoneSwordCombatListener combatListener;
 
     @Override
     public void onLoad() {
@@ -56,6 +58,7 @@ public final class RedstoneStuffPlugin extends JavaPlugin {
     public void onEnable() {
         applyRecipeRegistration();
         registerDeliveryListener();
+        registerCombatListener();
         RedstoneStuffCommand.register(this, "redstonestuff");
 
         // Deliberately here and not in onLoad, where the assets are installed. Geyser writes and
@@ -77,9 +80,14 @@ public final class RedstoneStuffPlugin extends JavaPlugin {
     }
 
     /**
-     * Re-reads {@code config.yml}, re-applies crafting-recipe registration, and rebuilds the
-     * resource-pack delivery listener against the fresh config. Called by {@code /redstonestuff
-     * reload}.
+     * Re-reads {@code config.yml}, re-applies crafting-recipe registration, and rebuilds both the
+     * resource-pack delivery listener and the charge/combat listener against the fresh config.
+     * Called by {@code /redstonestuff reload}.
+     *
+     * <p>Rebuilding the combat listener discards its in-memory charge state, so every player's
+     * accumulated charge resets to zero on a reload. That is a consequence of the rebuild rather
+     * than a designed behaviour, and it is harmless: charge belongs to the fight, is already
+     * discarded after {@code idle-reset-seconds} of inactivity, and is nowhere persisted.
      *
      * <p>Never throws on a malformed config: {@link RedstoneStuffConfig#from(org.bukkit.configuration.ConfigurationSection,
      * java.util.logging.Logger)} degrades invalid values to safe defaults and logs a WARNING
@@ -91,6 +99,7 @@ public final class RedstoneStuffPlugin extends JavaPlugin {
         config = RedstoneStuffConfig.from(getConfig(), getLogger());
         applyRecipeRegistration();
         registerDeliveryListener();
+        registerCombatListener();
     }
 
     /** The listener currently registered for resource-pack delivery, for the {@code pack} command. */
@@ -125,5 +134,22 @@ public final class RedstoneStuffPlugin extends JavaPlugin {
         packDeliveryListener =
                 new ResourcePackDeliveryListener(config, BedrockDetector.create(getLogger()), getLogger());
         getServer().getPluginManager().registerEvents(packDeliveryListener, this);
+    }
+
+    /**
+     * (Re)builds the combat listener against the current config and registers it, unregistering any
+     * previous instance first.
+     *
+     * <p>Rebuilt rather than mutated because {@link RedstoneSwordCombatListener} takes its settings
+     * as a {@code final} field and derives its {@code ChargeTracker} from them. Unregistering first
+     * matters: without it, {@code /redstonestuff reload} leaves both instances listening and one
+     * swing produces two arcs.
+     */
+    private void registerCombatListener() {
+        if (combatListener != null) {
+            HandlerList.unregisterAll(combatListener);
+        }
+        combatListener = new RedstoneSwordCombatListener(config.charge());
+        getServer().getPluginManager().registerEvents(combatListener, this);
     }
 }

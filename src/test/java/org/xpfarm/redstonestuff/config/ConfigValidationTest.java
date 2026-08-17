@@ -24,6 +24,7 @@ import java.util.logging.Logger;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.Test;
+import org.xpfarm.redstonestuff.charge.ChargeSettings;
 
 /**
  * Unit tests for {@link RedstoneStuffConfig}. All configs are built with {@link
@@ -511,23 +512,61 @@ final class ConfigValidationTest {
     @Test
     void canonicalConstructorCannotProduceAnInconsistentInstance() {
         RedstoneStuffConfig lyingAboutABadUrl = new RedstoneStuffConfig(
-                true, "not a url", VALID_SHA1, false, "prompt", true, true, true, true);
+                true, "not a url", VALID_SHA1, false, "prompt", true, true, true, true,
+                ChargeSettings.defaults());
         assertFalse(lyingAboutABadUrl.packDeliveryEnabled(),
                 "a malformed URL must force packDeliveryEnabled false regardless of what was passed");
 
         RedstoneStuffConfig lyingAboutHttp = new RedstoneStuffConfig(
-                true, "http://example.com/pack.zip", VALID_SHA1, false, "prompt", true, true, true, true);
+                true, "http://example.com/pack.zip", VALID_SHA1, false, "prompt", true, true, true, true,
+                ChargeSettings.defaults());
         assertFalse(lyingAboutHttp.packDeliveryEnabled(),
                 "an http URL must force packDeliveryEnabled false");
 
         RedstoneStuffConfig lyingAboutSha1 = new RedstoneStuffConfig(
-                true, "https://example.com/pack.zip", "NOTAHASH", false, "prompt", true, true, true, true);
+                true, "https://example.com/pack.zip", "NOTAHASH", false, "prompt", true, true, true, true,
+                ChargeSettings.defaults());
         assertFalse(lyingAboutSha1.packDeliveryEnabled(),
                 "an invalid sha1 must force packDeliveryEnabled false");
 
         RedstoneStuffConfig genuinelyValid = new RedstoneStuffConfig(
-                true, "https://example.com/pack.zip", VALID_SHA1, false, "prompt", true, true, true, false);
+                true, "https://example.com/pack.zip", VALID_SHA1, false, "prompt", true, true, true, false,
+                ChargeSettings.defaults());
         assertTrue(genuinelyValid.packDeliveryEnabled(),
                 "valid inputs must enable delivery even if false was passed for the derived value");
+    }
+
+    @Test
+    void chargeSettingsArePopulatedFromTheConfig() {
+        Logger[] loggerHolder = new Logger[1];
+        newLogger(loggerHolder);
+
+        ConfigurationSection config = section("""
+                items:
+                  redstone-sword:
+                    charge:
+                      enabled: true
+                      hits-to-charge: 4
+                      arc:
+                        max-targets: 2
+                """);
+
+        RedstoneStuffConfig result =
+                RedstoneStuffConfig.from(config, loggerHolder[0], PackDefaults.empty());
+
+        assertTrue(result.charge().enabled());
+        assertEquals(4, result.charge().hitsToCharge());
+        assertEquals(2, result.charge().maxTargets());
+    }
+
+    @Test
+    void chargeSettingsFallBackToDefaultsWhenAbsent() {
+        Logger[] loggerHolder = new Logger[1];
+        newLogger(loggerHolder);
+
+        RedstoneStuffConfig result =
+                RedstoneStuffConfig.from(section("{}"), loggerHolder[0], PackDefaults.empty());
+
+        assertEquals(ChargeSettings.defaults(), result.charge());
     }
 }

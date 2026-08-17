@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
+import org.xpfarm.redstonestuff.charge.ChargeSettings;
 import org.xpfarm.redstonestuff.config.RedstoneStuffConfig;
 import org.xpfarm.redstonestuff.item.RedstoneSword;
 
@@ -35,7 +36,8 @@ final class RedstoneStuffCommandTest {
                 false, // geyserInstallAssets
                 enabled, // redstoneSwordEnabled
                 true, // redstoneSwordRecipeEnabled
-                false); // packDeliveryEnabled (recomputed by the canonical constructor anyway)
+                false, // packDeliveryEnabled (recomputed by the canonical constructor anyway)
+                ChargeSettings.defaults()); // charge
     }
 
     @Test
@@ -54,7 +56,8 @@ final class RedstoneStuffCommandTest {
                 false, "", "", false, "", false,
                 true, // redstoneSwordEnabled
                 false, // redstoneSwordRecipeEnabled
-                false);
+                false, // packDeliveryEnabled
+                ChargeSettings.defaults());
         assertTrue(RedstoneStuffCommand.isItemEnabled(
                 recipeDisabledButItemEnabled, RedstoneSword.ID));
     }

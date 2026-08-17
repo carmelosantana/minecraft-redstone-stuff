@@ -1,0 +1,56 @@
+/*
+ * RedstoneStuff - custom redstone-themed items with matching textures on Java and Bedrock.
+ * Copyright (C) 2026 Carmelo Santana
+ *
+ * This program is free software: you can redistribute it and/or modify it under the
+ * terms of the GNU Affero General Public License as published by the Free Software
+ * Foundation, either version 3 of the License, or (at your option) any later version.
+ * See the LICENSE file at the project root for the full license text.
+ */
+package org.xpfarm.redstonestuff.charge;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import org.junit.jupiter.api.Test;
+
+/**
+ * The only part of {@link RedstoneSwordCombatListener} a server-free JUnit test can reach: its
+ * constructor.
+ *
+ * <p>The event handling itself is a declared testing gap -- see that class's Javadoc -- because
+ * every type it touches needs a running server and this project has no mocking library by choice.
+ * The constructor is different: it validates and derives before touching any Bukkit type, so its
+ * guard is testable and therefore tested.
+ */
+final class RedstoneSwordCombatListenerTest {
+
+    /**
+     * The message is asserted, not just the exception type, and that is what makes this test worth
+     * having. Deleting the constructor's {@code Objects.requireNonNull} would <em>not</em> stop a
+     * {@link NullPointerException}: the very next line dereferences {@code settings} to build the
+     * {@link ChargeTracker}, so a type-only assertion would still pass with the guard gone -- i.e. it
+     * would be vacuous. {@code requireNonNull(settings, "settings")} sets the message to exactly
+     * {@code "settings"}, while the implicit dereference produces the JVM's helpful-NPE sentence, so
+     * pinning the message is what actually holds the explicit guard in place.
+     */
+    @Test
+    void nullSettingsThrowNullPointerExceptionFromTheExplicitGuard() {
+        NullPointerException thrown = assertThrows(
+                NullPointerException.class, () -> new RedstoneSwordCombatListener(null));
+        assertEquals("settings", thrown.getMessage(),
+                "the explicit requireNonNull guard must be what rejects null, not an incidental "
+                        + "dereference further down the constructor");
+    }
+
+    /**
+     * The companion to the guard test: construction with real settings must actually succeed with no
+     * server running, which is also what proves the guard test above fails on the guard rather than
+     * on some unrelated load-time failure.
+     */
+    @Test
+    void validSettingsConstructWithoutAServer() {
+        assertNotNull(new RedstoneSwordCombatListener(ChargeSettings.defaults()));
+    }
+}

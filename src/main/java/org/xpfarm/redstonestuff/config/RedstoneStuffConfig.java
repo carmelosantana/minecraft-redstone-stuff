@@ -15,6 +15,7 @@ import java.util.Objects;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
 import org.bukkit.configuration.ConfigurationSection;
+import org.xpfarm.redstonestuff.charge.ChargeSettings;
 
 /**
  * Validated, immutable view over {@code config.yml}.
@@ -61,7 +62,8 @@ public record RedstoneStuffConfig(
         boolean geyserInstallAssets,
         boolean redstoneSwordEnabled,
         boolean redstoneSwordRecipeEnabled,
-        boolean packDeliveryEnabled) {
+        boolean packDeliveryEnabled,
+        ChargeSettings charge) {
 
     /**
      * Re-derives {@link #packDeliveryEnabled()} so it can never contradict the other components.
@@ -73,6 +75,11 @@ public record RedstoneStuffConfig(
      * passes for {@code packDeliveryEnabled}, it is recomputed from the values that actually
      * govern it. A hand-built instance claiming delivery is enabled alongside a malformed URL is
      * therefore not merely discouraged, it is unrepresentable.
+     *
+     * <p>Only {@code packDeliveryEnabled} is recomputed. Every other component -- {@link #charge()}
+     * included -- is stored exactly as passed: {@code charge} is validated by {@link
+     * ChargeSettings#from(ConfigurationSection, Logger)} and has no bearing on pack delivery, so
+     * there is nothing here for it to contradict.
      *
      * <p>This stays silent by design. {@link #from(ConfigurationSection, Logger)} owns the
      * operator-facing INFO and WARNING messages; duplicating them here would log twice for every
@@ -151,6 +158,7 @@ public record RedstoneStuffConfig(
         boolean geyserInstallAssets = config.getBoolean("geyser.install-assets", true);
         boolean redstoneSwordEnabled = config.getBoolean("items.redstone-sword.enabled", true);
         boolean redstoneSwordRecipeEnabled = config.getBoolean("items.redstone-sword.recipe", true);
+        ChargeSettings charge = ChargeSettings.from(config, logger);
 
         boolean urlOverridden = configUrl != null && !configUrl.isEmpty();
         boolean sha1Overridden = configSha1 != null && !configSha1.isEmpty();
@@ -199,7 +207,8 @@ public record RedstoneStuffConfig(
                 geyserInstallAssets,
                 redstoneSwordEnabled,
                 redstoneSwordRecipeEnabled,
-                packDeliveryEnabled);
+                packDeliveryEnabled,
+                charge);
     }
 
     /**

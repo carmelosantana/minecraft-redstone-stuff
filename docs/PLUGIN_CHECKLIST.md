@@ -263,7 +263,55 @@ every defect they catch has the same runtime symptom — a silently missing text
 - [x] Each updater-managed plugin's manifest `enabled` value, default state, and expected fresh-volume behavior are recorded separately.
 - [x] Paper, Geyser, Floodgate, and ViaVersion start successfully together.
 
-### 7a — single-plugin runtime verification: **PASSED** (2026-08-16)
+### 7a — single-plugin runtime verification, v0.2.0: **PASSED** (2026-08-17)
+
+Re-run for the charge-and-discharge release, because v0.2.0 adds the plugin's first live event
+listener and its first per-player runtime state. Fresh-volume boot of the shared rig
+(`scripts/test-stack.sh up` / `rcon` / `down`), JAR `redstone-stuff-0.2.0.jar`.
+
+- **All four plugins enabled and green** via RCON `plugins`: `floodgate`, `Geyser-Spigot`,
+  `RedstoneStuff`, `ViaVersion`. Paper logged `Done (17.673s)!`, protocol 775, and the rig confirmed
+  a real Minecraft handshake on the Java port rather than merely an open TCP socket.
+- **`RedstoneStuff v0.2.0` loaded and enabled**, and **Geyser accepted the mappings** again on a
+  fresh volume: `[Geyser-Spigot] Registered 2 custom items`.
+- **Three consecutive `redstonestuff reload`s, each clean**, and the log carries **exactly one**
+  RedstoneStuff INFO line per reload. That count is the observable proxy for the listener-leak risk
+  the plan named: a re-registration that failed to unregister first would show duplicated per-reload
+  output. Combined with `registerCombatListener()` unregistering and nulling the field *before* it
+  checks any flag, no double registration occurred.
+- **The never-throw config invariant, proven on a real server rather than only in unit tests.**
+  Three deliberately invalid values were written into the live `config.yml` and reloaded —
+  `hits-to-charge: 999`, `arc.radius: -2.0`, `arc.damage: .inf`. Each produced one WARNING naming
+  its full key path and its fallback:
+
+  ```
+  items.redstone-sword.charge.hits-to-charge is 999 but must be a whole number from 1 to 64; falling back to 3.
+  items.redstone-sword.charge.arc.radius is -2.0 but must be a finite number greater than 0; falling back to 5.0.
+  items.redstone-sword.charge.arc.damage is Infinity but must be a finite number of 0 or more; falling back to 4.0.
+  ```
+
+  The plugin stayed enabled, the reload reported success, and RCON `plugins` still listed
+  `RedstoneStuff` afterwards. Note the third message reads `is Infinity`, not `is .inf`: SnakeYAML
+  resolves that literal to `Double.POSITIVE_INFINITY` before Bukkit sees it, so no operator text
+  survives to quote. That limitation is documented in `ChargeSettings` and is visible here in its
+  production form.
+- **The master switch turns the mechanic off, not just acquisition.** With
+  `items.redstone-sword.enabled: false`, reload succeeded with no exception from the conditional
+  registration path. This is the fix for the final review's one behavioural finding: previously the
+  flag stopped the recipe and `give` while leaving every already-crafted sword charging and arcing.
+- **No exceptions, no `SEVERE`, and no secrets** across startup, three reloads, the invalid-config
+  reload, the master-switch reload, and shutdown. Teardown released the slot lease cleanly.
+- **Expected and not a defect:** `resource-pack.sha1 is not configured yet; pack delivery is
+  disabled until it is set.` logs at INFO on each load. This was a local `mvn` build with no
+  `-Dredstone.pack.sha1`, so the JAR's `pack-defaults.properties` carries an empty hash, which
+  `RedstoneStuffConfig` treats exactly like an unconfigured value — INFO, never a warning. A CI
+  build bakes the real pair in.
+
+**Still not provable headlessly, and deferred to the play-test:** the mechanic itself. No player
+exists to swing a sword, so charge accrual, the discharge arc, target selection, the protected-type
+list, and all particle/sound/action-bar delivery remain client-verified only. See §12.
+
+### 7a — single-plugin runtime verification, v0.1.0: **PASSED** (2026-08-16)
 
 The 7b boxes above are ticked because the full-roster matrix **was** run for this release (see the
 7b note at the end of this section); it is normally out-of-band, but this plugin's own enrollment

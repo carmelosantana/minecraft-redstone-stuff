@@ -663,7 +663,42 @@ every call site to pre-filter."
 
 **Interfaces:**
 - Consumes: nothing.
-- Produces: `new ReentrancyGuard()`, `boolean tryEnter()`, `void exit()`, `boolean isInside()`.
+- Produces: `new ReentrancyGuard()`, `boolean runGuarded(Runnable body)`, `boolean isInside()`.
+
+> **Amendment, approved 2026-08-17 (supersedes the code below).** This task originally specified a
+> `tryEnter()` / `exit()` pair, which put the `try`/`finally` on every caller. It shipped that way in
+> `ed84995` and the task review found the shape itself defective: the exception-path test's `finally`
+> lived in the *test*, so it asserted the same fact as its sibling and both died to the same mutant --
+> the class could not hold the discipline it existed to hold, and Java cannot enforce the pairing at
+> compile time. A caller that forgets it leaves the latch shut for the rest of the server's uptime and
+> the sword silently stops working, with nothing in the log.
+>
+> `5574b8b` replaced it with `runGuarded(Runnable)`, moving the `try`/`finally` inside the class:
+>
+> ```java
+> public boolean runGuarded(Runnable body) {
+>     Objects.requireNonNull(body, "body");
+>     if (inside) {
+>         return false;
+>     }
+>     inside = true;
+>     try {
+>         body.run();
+>     } finally {
+>         inside = false;
+>     }
+>     return true;
+> }
+> ```
+>
+> `tryEnter()` and `exit()` are **deleted**, not made private -- `runGuarded` inlines both, so private
+> versions would be unreachable. `isInside()` stays public for Task 6's handler early-out. The call
+> site needed no restructuring: every local the guarded region captures (`origin`, `radius`, `chosen`,
+> `player`) is already effectively final. Two properties are pinned by mutation-verified tests -- a
+> throwing body still releases the latch (uniquely load-bearing), and a *refused* entry leaves the
+> latch **held**, since clearing it would let the next arc-generated event read as a fresh sword hit.
+>
+> The Step 1-5 code below is left as written for the audit trail. Task 6 uses `runGuarded`.
 
 **Why this exists.** Arc damage fires `EntityDamageByEntityEvent` again. Unguarded, that re-enters our own listener, builds charge from our own arc, and can cascade through a mob crowd. This is the most important correctness detail in the feature, so it is extracted here where it can actually be tested rather than left as a bare boolean inside a listener.
 
@@ -1661,21 +1696,17 @@ public final class RedstoneSwordCombatListener implements Listener {
             return;
         }
 
-        if (!guard.tryEnter()) {
-            return;
-        }
-        try {
+        // runGuarded owns the release, including on the exception path -- see the note under
+        // "Amendment" in Task 3. A false return means a call was already in progress, which cannot
+        // happen from here (the handler already returned early on isInside()), so it needs no branch.
+        guard.runGuarded(() -> {
             for (Entity nearby : origin.getWorld().getNearbyEntities(origin, radius, radius, radius)) {
                 if (nearby instanceof LivingEntity living && chosen.contains(living.getUniqueId())) {
                     // Attribute the damage to the player so kills credit them and loot behaves.
                     living.damage(settings.arcDamage(), player);
                 }
             }
-        } finally {
-            // Not optional: an exception here would otherwise latch the guard shut and silently
-            // kill the mechanic for the rest of the server's uptime.
-            guard.exit();
-        }
+        });
     }
 
     @EventHandler

@@ -148,6 +148,11 @@ public final class RedstoneSwordCombatListener implements Listener {
      */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onEntityDamageByEntity(EntityDamageByEntityEvent event) {
+        // settings.enabled() is items.redstone-sword.charge.enabled, and it is only half the gate.
+        // The item-level items.redstone-sword.enabled flag is checked one level up, in
+        // RedstoneStuffPlugin#registerCombatListener, which does not register this listener at all
+        // when the item is disabled -- so the mechanic requires BOTH flags. See that method's
+        // Javadoc for why the item flag governs the mechanic and not merely acquisition.
         if (!settings.enabled() || guard.isInside()) {
             return;
         }

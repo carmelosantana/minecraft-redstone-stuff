@@ -16,7 +16,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.io.Reader;
 import java.io.StringReader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -29,7 +33,11 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.Test;
 
-/** Unit tests for {@link ChargeSettings}. Configs are built from YAML strings; no server. */
+/**
+ * Unit tests for {@link ChargeSettings}. Configs are built from YAML strings; no server. The one
+ * exception is {@link #theShippedConfigYmlMatchesTheRecordDefaults()}, which reads the real
+ * {@code src/main/resources/config.yml} off disk on purpose.
+ */
 final class ChargeSettingsTest {
 
     private static final class RecordingHandler extends Handler {
@@ -611,5 +619,49 @@ final class ChargeSettingsTest {
                                 + record.getMessage());
             }
         }
+    }
+
+    /**
+     * Pins the shipped {@code config.yml} against {@link ChargeSettings#defaults()}.
+     *
+     * <p>{@link #absentKeysTakeDefaultsFromTheRecordNotFromTheBundledConfig()} proves that an
+     * operator config missing the {@code charge} subtree takes {@link ChargeSettings#defaults()}.
+     * Nothing proved that the YAML this plugin actually ships <em>agrees</em> with those constants,
+     * and the two populations are both real: {@code saveDefaultConfig()} writes the file only when it
+     * is absent, so a fresh install gets its values from the shipped YAML while every server that
+     * upgraded from a version predating the {@code charge} subtree gets them from {@code DEFAULTS}.
+     * Editing {@code hits-to-charge: 3} to {@code 5} in the YAML without touching {@code DEFAULTS}
+     * would therefore give those two populations different behaviour off the same JAR, silently.
+     *
+     * <p>This reads the real shipped file rather than a fixture, the same technique the tests under
+     * {@code org.xpfarm.redstonestuff.pack} use for the resource-pack files, because a fixture copy
+     * would drift exactly as the YAML does.
+     *
+     * <p>{@code loadConfiguration(Reader)} is used rather than {@code setDefaults}, so the shipped
+     * YAML is the <em>only</em> source in play: every key must be present and valid in the file
+     * itself for this to pass. Zero WARNINGs is asserted alongside equality because a value that is
+     * invalid rather than merely different would fall back to its default and satisfy the equality
+     * check on its own.
+     */
+    @Test
+    void theShippedConfigYmlMatchesTheRecordDefaults() throws IOException {
+        Path shipped = Path.of("src", "main", "resources", "config.yml");
+        assertTrue(Files.exists(shipped), "shipped config.yml is missing: " + shipped);
+
+        Logger[] log = new Logger[1];
+        RecordingHandler handler = newLogger(log);
+
+        YamlConfiguration shippedConfig;
+        try (Reader reader = Files.newBufferedReader(shipped)) {
+            shippedConfig = YamlConfiguration.loadConfiguration(reader);
+        }
+
+        assertEquals(ChargeSettings.defaults(), ChargeSettings.from(shippedConfig, log[0]),
+                "the charge values in src/main/resources/config.yml must equal "
+                        + "ChargeSettings.defaults(); a fresh install reads the YAML while an "
+                        + "upgraded server reads the record, so any difference splits behaviour "
+                        + "across servers running the same JAR");
+        assertTrue(handler.level(Level.WARNING).isEmpty(),
+                "the shipped config.yml must not contain a value this plugin warns about");
     }
 }

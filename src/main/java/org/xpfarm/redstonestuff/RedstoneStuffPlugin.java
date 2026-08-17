@@ -143,11 +143,36 @@ public final class RedstoneStuffPlugin extends JavaPlugin {
      * <p>Rebuilt rather than mutated because {@link RedstoneSwordCombatListener} takes its settings
      * as a {@code final} field and derives its {@code ChargeTracker} from them. Unregistering first
      * matters: without it, {@code /redstonestuff reload} leaves both instances listening and one
-     * swing produces two arcs.
+     * swing produces two arcs. The unregister happens unconditionally, before the flag check below,
+     * so flipping {@code items.redstone-sword.enabled} from {@code true} to {@code false} and
+     * reloading really does stop the mechanic rather than leaving the old listener attached.
+     *
+     * <h2>Two flags gate the charge mechanic, and both must be true</h2>
+     *
+     * <p>{@link RedstoneStuffConfig#redstoneSwordEnabled()} ({@code items.redstone-sword.enabled})
+     * is checked here; {@code items.redstone-sword.charge.enabled} is checked by the handler itself
+     * via {@link org.xpfarm.redstonestuff.charge.ChargeSettings#enabled()}. The effective condition
+     * is therefore the conjunction: the mechanic runs only when both are true.
+     *
+     * <p>The item-level flag is included deliberately, and it governs more than acquisition. It also
+     * unregisters the recipe (see {@link #applyRecipeRegistration()}) and makes {@code
+     * /redstonestuff give} refuse, so an operator who sets it to {@code false} has every reason to
+     * read it as the item's master switch. If the charge mechanic ignored it, every sword already in
+     * a chest would keep charging and keep arcing after the operator believed they had switched the
+     * item off -- and the reason an operator reaches for that switch is usually that the arc is
+     * doing something they want stopped. Failing the other way (the mechanic keeps running) is the
+     * more harmful direction, so the flag is honoured here.
+     *
+     * <p>Registration is skipped entirely rather than left to a per-event early-out, matching {@link
+     * #applyRecipeRegistration()}, which gates the recipe on the same pair of flags.
      */
     private void registerCombatListener() {
         if (combatListener != null) {
             HandlerList.unregisterAll(combatListener);
+            combatListener = null;
+        }
+        if (!config.redstoneSwordEnabled()) {
+            return;
         }
         combatListener = new RedstoneSwordCombatListener(config.charge());
         getServer().getPluginManager().registerEvents(combatListener, this);

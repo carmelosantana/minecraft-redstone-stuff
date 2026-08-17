@@ -389,9 +389,16 @@ filenames. This is deliberate: piping `find target …` straight into `sha256sum
 makes `sha256sum --check` fail to locate the file and the release cannot pass gate 9. That defect
 shipped in every plugin's workflow before 2026-07-19.
 
-The second box is left unchecked on purpose: recording a successful main-branch run is
-`minecraft-plugin-release`'s (gate 8b), not scaffold's. The first run is in progress at scaffold
-exit.
+**Gate 8b, v0.2.0 (2026-08-17):** main-branch run
+[`32049106747`](https://github.com/carmelosantana/minecraft-redstone-stuff/actions/runs/32049106747)
+on commit `04fd63e` completed **success** before the tag was created. The run immediately before it
+(`32048901335`, the version bump) also passed. Recorded here because the second box above is
+scaffold's deliberate hand-off to this gate.
+
+One rule was exercised for real on this release rather than merely respected: when first checked,
+`04fd63e`'s run was **`in_progress`**, which is exactly as disqualifying as a failure — tagging then
+would have raced production, creating a release from a commit CI had not finished validating. The
+tag was withheld until the run resolved to a completed success.
 
 **Deferred to gate 4:** the workflow does not yet build or publish the Java resource-pack zip, and
 does not yet run PackSquash. Both are added by `minecraft-plugin-dev` alongside the pack sources
@@ -405,7 +412,35 @@ would fail CI on the very first push.
 - [x] Release contains exactly one updater-matching JAR plus `SHA256SUMS.txt` and no `original-*` JAR.
 - [x] Downloaded release assets pass `sha256sum --check SHA256SUMS.txt`.
 
-**Evidence (2026-08-16).**
+**Evidence (2026-08-17), v0.2.0 — the current release.**
+
+- Main-branch run **32049106747** on commit `04fd63e` — `completed` / `success` — verified before
+  tagging; see §8's gate 8b note for the in-flight run that was deliberately waited out.
+- Version `0.2.0` set once in `pom.xml`; the shipped JAR's embedded `plugin.yml` reads
+  `version: '0.2.0'`, resolved by Maven filtering rather than hand-edited. `bedrock/manifest.json`
+  moved to `[0, 2, 0]` in **both** places in the same commit, which `BedrockManifestVersionTest`
+  asserts — Bedrock caches packs by UUID plus manifest version, so a stale manifest would leave
+  Bedrock clients on the v0.1.3 pack.
+- Tag run **32049190949** — `completed` / `success`. Release
+  <https://github.com/carmelosantana/minecraft-redstone-stuff/releases/tag/v0.2.0> created by the
+  workflow, `draft: false`, `prerelease: false`.
+- `sha256sum --check SHA256SUMS.txt` on the downloaded assets → `redstone-stuff-0.2.0.jar: OK`.
+- Exactly one JAR matching the updater regex `^redstone-stuff-[0-9].*\.jar$`; **no `original-*`
+  JAR**. The two extra pack assets are the same recorded, contract-safe deviation documented for
+  v0.1.0 below.
+- **The pack hash chain agrees end to end**, which is the check worth doing every release because a
+  mismatch is not a soft failure: the client raises a hard `IOException` and, with a required pack,
+  disconnects. All three values are `335d9d74f5ef52e89b629237f3abf452dd8fdda7` — the published
+  `.sha1` sidecar, `sha1sum` of the published zip, and the `pack.sha1` baked into the JAR's
+  `pack-defaults.properties`. `pack.url` in the same file points at the v0.2.0 asset, so an operator
+  who leaves `resource-pack.url` / `.sha1` empty gets a matching pair with no configuration at all.
+  `pack.mcmeta` is at the zip **root**.
+- One transient non-defect, recorded so it is not mistaken for one later: GitHub returned HTTP 503
+  for several minutes after the tag run finished, and the run's own PackSquash step logged the same
+  outage as an annotation about not fetching the previous ZIP. Both were service-side; the release
+  and its assets were correct once the API responded.
+
+**Evidence (2026-08-16), v0.1.0 — superseded, kept for the audit trail.**
 
 - Main-branch run **31958330386** on commit `a480b90` — `completed` / `success` — verified before
   tagging. The tag was created on that exact commit, with a clean worktree and no divergence from

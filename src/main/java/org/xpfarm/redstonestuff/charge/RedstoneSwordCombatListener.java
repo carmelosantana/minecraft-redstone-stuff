@@ -12,16 +12,22 @@ package org.xpfarm.redstonestuff.charge;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.entity.AbstractVillager;
+import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.IronGolem;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Tameable;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.xpfarm.redstonestuff.item.RedstoneSword;
@@ -42,7 +48,18 @@ import org.xpfarm.redstonestuff.item.RedstoneSword;
  * may be added for this. So the handler's branch order, the arc's two world queries and the
  * registration lifecycle are covered by the play-test, not by JUnit. What <em>is</em> testable is
  * covered: the constructor's null guard has a test in {@code RedstoneSwordCombatListenerTest},
- * because it throws before any Bukkit type is touched.
+ * because it throws before any Bukkit type is touched, and that test also pins that construction
+ * does not throw with no server running.
+ *
+ * <p>Two specific things in this class are therefore unverified by JUnit, and are named here so
+ * nobody mistakes the selector's green tests for coverage of them. First, the
+ * {@code DamageCause.ENTITY_ATTACK} filter: no unit test can fabricate a {@code THORNS} or
+ * {@code ENTITY_SWEEP_ATTACK} event. Second, {@link #isProtectedFromArcs(LivingEntity)}: the mapping
+ * from Bukkit types onto {@link ArcCandidate#isProtected()} needs real entities. What
+ * {@code ArcTargetSelectorTest} does cover is the consequence -- that a candidate flagged protected
+ * is never selected -- and because the flag is one opaque boolean, that test cannot tell
+ * "protected because it is a player" from "protected because it is a tamed pet". The rule is shared;
+ * the type list is play-test territory.
  *
  * <h2>The re-entrancy guard is not optional</h2>
  *
@@ -55,14 +72,23 @@ import org.xpfarm.redstonestuff.item.RedstoneSword;
  *
  * <h2>Known wart, accepted</h2>
  *
- * <p>{@link #arc(Player, LivingEntity)} queries {@code getNearbyEntities} twice -- once to build
- * {@link ArcCandidate}s, once to apply damage -- rather than holding {@code LivingEntity} references
- * across the selector boundary. That is the price of keeping {@link ArcTargetSelector} free of
- * Bukkit types, which is what makes the selection rules unit-testable at all. Caching a
- * {@code Map<UUID, LivingEntity>} from the first pass would also be correct; the second query is
- * cheap at this radius, and the entity set can legitimately differ between the two passes (an
- * entity that died or moved out of the box in between is simply not damaged, which is the desired
- * outcome either way).
+ * <p>{@link #arc(Player, LivingEntity, Location)} queries {@code getNearbyEntities} twice -- once to
+ * build {@link ArcCandidate}s, once to apply damage. The second query exists only to re-resolve the
+ * chosen {@link UUID}s back to {@code LivingEntity} references, because {@link ArcTargetSelector}
+ * returns ids and never holds a Bukkit type; that separation is what makes the selection rules
+ * unit-testable at all. Caching a {@code Map<UUID, LivingEntity>} from the first pass would be
+ * equally correct and marginally cheaper, and would keep the selector just as Bukkit-free, since the
+ * cache would live here rather than cross the boundary. The double query is kept as an accepted
+ * wart, not defended as an improvement.
+ *
+ * <p>It buys no freshness, and previous versions of this Javadoc wrongly claimed it did. Everything
+ * between the two queries is a pure read -- the candidate loop, {@code ArcTargetSelector.select} and
+ * an {@code isEmpty()} check -- so nothing yields, fires an event or advances a tick, and on the
+ * main thread the two queries cannot observe different state. The window is zero-width. The real
+ * stale-snapshot exposure is <em>inside</em> the damage loop, which iterates one snapshot while
+ * {@code damage()} runs and can kill entities the loop has not reached yet; the second query does
+ * nothing about that. That exposure is tolerated, and moving to a cached map would neither fix nor
+ * worsen it.
  */
 public final class RedstoneSwordCombatListener implements Listener {
 
@@ -84,12 +110,45 @@ public final class RedstoneSwordCombatListener implements Listener {
     }
 
     /**
-     * Runs at {@link EventPriority#MONITOR} with {@code ignoreCancelled = true}: by then every other
-     * plugin has had its say, so a hit cancelled by a protection plugin never builds charge.
+     * Runs at {@link EventPriority#HIGHEST} with {@code ignoreCancelled = true}.
+     *
+     * <p>{@code HIGHEST} is the conventional slot for "act after everyone who might cancel, then
+     * cause an effect", and causing an effect is exactly what this handler does: it damages other
+     * entities. {@code MONITOR} is the one priority where other plugins are entitled to assume
+     * nobody mutates anything, and handler order within a priority is registration order -- so at
+     * {@code MONITOR} any later-registered {@code MONITOR} handler that reads state near the victim
+     * (mob-stacking resolvers, damage indicators, kill-attribution and statistics trackers) could
+     * observe entities this arc had already killed. Leaving {@code MONITOR} to the observers it is
+     * reserved for also keeps the arc's nested {@code EntityDamageByEntityEvent} chain out of the
+     * worst possible slot, where every other plugin has already committed state for the outer event.
+     *
+     * <p>The cancellation property {@code MONITOR} was originally chosen for survives essentially
+     * intact, because protection plugins cancel at {@code LOWEST} through {@code HIGH}, all of which
+     * run before this. One honest cost: at {@code HIGHEST}, {@link EntityDamageEvent#getFinalDamage()}
+     * is not strictly final, since a {@code MONITOR} handler could still alter a damage modifier.
+     * That only affects the coarse "damage &gt; 0" gate below, whose purpose is not to meter damage
+     * but to avoid charging from a fully blocked hit.
      */
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onEntityDamageByEntity(EntityDamageByEntityEvent event) {
         if (!settings.enabled() || guard.isInside()) {
+            return;
+        }
+        // Only a deliberate melee swing charges the sword, so every other cause returns here. Two
+        // concrete cases this holds back, both verified against the event contract:
+        //
+        // THORNS: the damager is the thorns *wearer* and the damaged entity is the original
+        // attacker. Without this filter a player standing still in Thorns armour, holding the sword
+        // and never swinging, would build charge every time a mob hit them, then discharge and arc.
+        //
+        // ENTITY_SWEEP_ATTACK: one sword swing that sweeps N adjacent mobs delivers one
+        // ENTITY_ATTACK plus N sweep events. Without this filter a single swing into a crowd could
+        // charge and discharge at once with hits-to-charge: 3. The re-entrancy guard does not cover
+        // this, because those are vanilla events rather than the plugin's own arc.
+        //
+        // Widening this filter re-opens both. Anything added here must be a cause where the damager
+        // is the swinging player and the event represents one intentional hit.
+        if (event.getCause() != EntityDamageEvent.DamageCause.ENTITY_ATTACK) {
             return;
         }
         if (event.getFinalDamage() <= 0.0) {
@@ -116,17 +175,49 @@ public final class RedstoneSwordCombatListener implements Listener {
         long nowMillis = System.nanoTime() / 1_000_000L;
         ChargeResult result = tracker.recordHit(player.getUniqueId(), nowMillis);
 
+        // One read, used by both effects: the feedback and the arc are then provably co-located, and
+        // cannot drift apart if the victim moves or dies between two separate getLocation() calls.
+        Location victimLocation = victim.getLocation();
+
         if (!result.discharged()) {
-            feedback.onCharge(player, victim.getLocation(), result.level());
+            feedback.onCharge(player, victimLocation, result.level());
             return;
         }
 
-        feedback.onDischarge(player, victim.getLocation());
-        arc(player, victim);
+        feedback.onDischarge(player, victimLocation);
+        arc(player, victim, victimLocation);
     }
 
-    private void arc(Player player, LivingEntity victim) {
-        Location origin = victim.getLocation();
+    /**
+     * Whether an entity must never be an arc target.
+     *
+     * <p>This is the only place that names the Bukkit types behind
+     * {@link ArcCandidate#isProtected()}; the rule that protected candidates are skipped lives in
+     * {@link ArcTargetSelector}, where it is unit-tested. Deliberately not configurable -- in
+     * particular, players are never targets and there is no config key for any of this.
+     *
+     * <p>Players are excluded because that is safest for a server with younger players. The rest of
+     * the list follows the same intent: killing someone's pet or wrecking a trading hall cuts
+     * against it just as much as hitting them directly.
+     *
+     * <ul>
+     *   <li>{@link Tameable} only when {@link Tameable#isTamed()} -- a wild wolf is still a valid
+     *       target, and only a tamed one belongs to somebody.
+     *   <li>{@link AbstractVillager}, which covers both {@code Villager} and {@code WanderingTrader}.
+     *   <li>{@link IronGolem}, which is village infrastructure and player-buildable.
+     *   <li>{@link ArmorStand}, which is a {@link LivingEntity} in Bukkit and therefore reachable by
+     *       an arc at all; it is decoration and gear storage, not a combatant.
+     * </ul>
+     */
+    private static boolean isProtectedFromArcs(LivingEntity entity) {
+        return entity instanceof Player
+                || (entity instanceof Tameable tameable && tameable.isTamed())
+                || entity instanceof AbstractVillager
+                || entity instanceof IronGolem
+                || entity instanceof ArmorStand;
+    }
+
+    private void arc(Player player, LivingEntity victim, Location origin) {
         double radius = settings.radius();
 
         List<ArcCandidate> candidates = new ArrayList<>();
@@ -134,7 +225,7 @@ public final class RedstoneSwordCombatListener implements Listener {
             if (nearby instanceof LivingEntity living) {
                 candidates.add(new ArcCandidate(
                         living.getUniqueId(),
-                        living instanceof Player,
+                        isProtectedFromArcs(living),
                         origin.distanceSquared(living.getLocation())));
             }
         }
@@ -144,6 +235,9 @@ public final class RedstoneSwordCombatListener implements Listener {
         if (chosen.isEmpty()) {
             return;
         }
+        // A Set, because the loop below tests membership once per nearby entity: List#contains would
+        // make that O(n*m). The selector already returns distinct ids, so nothing is lost by copying.
+        Set<UUID> chosenIds = Set.copyOf(chosen);
 
         // runGuarded owns the release, including on the exception path, so there is no try/finally
         // to hand-roll here. Its false return means a call was already in progress, which cannot
@@ -151,7 +245,7 @@ public final class RedstoneSwordCombatListener implements Listener {
         // branch.
         guard.runGuarded(() -> {
             for (Entity nearby : origin.getWorld().getNearbyEntities(origin, radius, radius, radius)) {
-                if (nearby instanceof LivingEntity living && chosen.contains(living.getUniqueId())) {
+                if (nearby instanceof LivingEntity living && chosenIds.contains(living.getUniqueId())) {
                     // Attribute the damage to the player so kills credit them and loot behaves.
                     living.damage(settings.arcDamage(), player);
                 }

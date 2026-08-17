@@ -24,11 +24,22 @@ final class ArcTargetSelectorTest {
     private static final double RADIUS = 5.0;
     private static final int MAX = 3;
 
+    /** A wild mob: not protected, so a valid target. */
     private static ArcCandidate mob(UUID id, double distance) {
         return new ArcCandidate(id, false, distance * distance);
     }
 
     private static ArcCandidate player(UUID id, double distance) {
+        return new ArcCandidate(id, true, distance * distance);
+    }
+
+    /**
+     * A protected non-player -- a tamed pet, villager, iron golem or armour stand. At this layer it
+     * is the same construction as {@link #player}, and that is the point: {@link ArcCandidate} carries
+     * one opaque "protected" flag so the selector applies one rule, and only the listener knows which
+     * Bukkit types set it. Kept as a separate factory so the intent of each test reads correctly.
+     */
+    private static ArcCandidate protectedNonPlayer(UUID id, double distance) {
         return new ArcCandidate(id, true, distance * distance);
     }
 
@@ -63,6 +74,63 @@ final class ArcTargetSelectorTest {
 
         List<UUID> selected = ArcTargetSelector.select(
                 List.of(player(UUID.randomUUID(), 1.0), player(UUID.randomUUID(), 2.0)),
+                victim, MAX, RADIUS);
+
+        assertTrue(selected.isEmpty());
+    }
+
+    /**
+     * The generalised rule: exclusion is driven by the protected flag, not by player-ness. Pins the
+     * decision that pets, villagers, iron golems and armour stands are spared for the same reason
+     * players are.
+     */
+    @Test
+    void protectedNonPlayersAreExcluded() {
+        UUID victim = UUID.randomUUID();
+        UUID pet = UUID.randomUUID();
+        UUID wildMob = UUID.randomUUID();
+
+        List<UUID> selected = ArcTargetSelector.select(
+                List.of(protectedNonPlayer(pet, 1.0), mob(wildMob, 2.0)), victim, MAX, RADIUS);
+
+        assertEquals(List.of(wildMob), selected);
+        assertFalse(selected.contains(pet), "a protected non-player must never be arced to");
+    }
+
+    @Test
+    void protectedNonPlayersAreExcludedEvenWhenNearestAndTheOnlyAlternativeIsFar() {
+        UUID victim = UUID.randomUUID();
+        UUID nearPet = UUID.randomUUID();
+        UUID farWildMob = UUID.randomUUID();
+
+        List<UUID> selected = ArcTargetSelector.select(
+                List.of(protectedNonPlayer(nearPet, 0.5), mob(farWildMob, 4.5)), victim, MAX, RADIUS);
+
+        assertEquals(List.of(farWildMob), selected);
+    }
+
+    /**
+     * The other half of the protection rule, and the one that keeps it from being a blanket ban on
+     * animals: an untamed mob is still a valid target, so the arc still works in the wild.
+     */
+    @Test
+    void aWildMobIsStillSelected() {
+        UUID victim = UUID.randomUUID();
+        UUID wildMob = UUID.randomUUID();
+
+        List<UUID> selected = ArcTargetSelector.select(
+                List.of(mob(wildMob, 1.0)), victim, MAX, RADIUS);
+
+        assertEquals(List.of(wildMob), selected);
+    }
+
+    @Test
+    void protectedCandidatesOnlyYieldNoTargets() {
+        UUID victim = UUID.randomUUID();
+
+        List<UUID> selected = ArcTargetSelector.select(
+                List.of(protectedNonPlayer(UUID.randomUUID(), 1.0),
+                        protectedNonPlayer(UUID.randomUUID(), 2.0)),
                 victim, MAX, RADIUS);
 
         assertTrue(selected.isEmpty());

@@ -18,7 +18,13 @@ import java.util.UUID;
  * Chooses which nearby entities a discharge arcs to.
  *
  * <p>Pure: plain records in, ids out, no Bukkit types and no server. Adapting real entities into
- * {@link ArcCandidate}s is the listener's job, which keeps the rules here testable.
+ * {@link ArcCandidate}s is the listener's job, which keeps the rules here testable -- including
+ * deciding which entities count as protected, since that decision needs Bukkit types.
+ *
+ * <p>Three grounds for exclusion, all applied here rather than by the caller: a candidate marked
+ * {@link ArcCandidate#isProtected()}, the primary victim, and anything past the radius. Protection
+ * covers more than players -- see {@link ArcCandidate} for why the flag is a single opaque boolean
+ * and which Bukkit types the listener maps onto it.
  */
 public final class ArcTargetSelector {
 
@@ -26,8 +32,8 @@ public final class ArcTargetSelector {
     }
 
     /**
-     * @param candidates every entity near the arc's origin, players included -- they are excluded
-     *     here rather than by the caller
+     * @param candidates every entity near the arc's origin, protected ones included -- they are
+     *     excluded here rather than by the caller
      * @param primaryVictim the entity the swing itself already damaged; never arced to. May be
      *     {@code null}, which means no candidate is excluded on this ground
      * @param maxTargets how many to arc to at most; {@code 0} is legal and means no arc damage
@@ -40,7 +46,8 @@ public final class ArcTargetSelector {
      *     match every candidate. The comparison is against
      *     {@code radius * radius}, so the sign is not distinguished: a negative radius silently
      *     behaves as its positive magnitude
-     * @return the chosen ids, nearest first, never containing a player or the primary victim
+     * @return the chosen ids, nearest first, never containing a protected candidate or the primary
+     *     victim
      */
     public static List<UUID> select(
             List<ArcCandidate> candidates, UUID primaryVictim, int maxTargets, double radius) {
@@ -51,7 +58,7 @@ public final class ArcTargetSelector {
 
         double radiusSquared = radius * radius;
         return candidates.stream()
-                .filter(candidate -> !candidate.isPlayer())
+                .filter(candidate -> !candidate.isProtected())
                 .filter(candidate -> !candidate.id().equals(primaryVictim))
                 .filter(candidate -> candidate.distanceSquared() <= radiusSquared)
                 .sorted(Comparator.comparingDouble(ArcCandidate::distanceSquared))

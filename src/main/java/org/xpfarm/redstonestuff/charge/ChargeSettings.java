@@ -22,22 +22,38 @@ import org.bukkit.configuration.ConfigurationSection;
  *
  * <h2>Deliberately unenforced</h2>
  *
- * <p>Two things are checked by nobody, on purpose:
+ * <p>These things are checked by nobody, on purpose:
  *
  * <ul>
- *   <li><b>Wrong-typed values are not distinguished from absent ones.</b>
- *       {@link ConfigurationSection#getInt(String, int)} and its {@code getDouble}/{@code
- *       getBoolean} siblings return the supplied default for any value that is not of the requested
- *       type, so {@code hits-to-charge: banana} silently becomes {@code 3} with no WARNING. Only
- *       values that arrive as numbers and fail a <em>range</em> check are reported. Detecting the
- *       type mistake would mean reading each key as a raw {@code Object} and re-implementing
- *       Bukkit's coercion, which buys one extra log line at the cost of owning that coercion
- *       forever.
- *   <li><b>There is no upper bound on any value.</b> {@code radius: 5000} or {@code damage: 1e9} is
- *       accepted as written. Only the lower bounds are enforced, because only they can make a
- *       downstream collaborator misbehave rather than merely behave absurdly -- most importantly
- *       {@code arc.radius}, which {@code ArcTargetSelector} squares before comparing and therefore
- *       cannot tell apart from its negative twin.
+ *   <li><b>Wrong-typed values are not distinguished from absent ones.</b> {@link
+ *       ConfigurationSection#getDouble(String, double)} and its {@code getBoolean} sibling return
+ *       the supplied default for any value that is not of the requested type, and the int keys
+ *       (which read the raw object, see {@link #wholeNumberAtLeast}) match that behaviour
+ *       deliberately, so {@code hits-to-charge: banana} silently becomes {@code 3} with no WARNING.
+ *       Only values that arrive as <em>numbers</em> and fail a range or well-formedness check are
+ *       reported. Reporting the type mistake as well would mean re-implementing Bukkit's coercion
+ *       to decide which strings are "meant" to be numbers, which buys one extra log line at the
+ *       cost of owning that coercion forever.
+ *   <li><b>{@code charge.enabled} is the one key whose silent default is the <em>opposite</em> of
+ *       the operator's intent.</b> Everywhere else a wrong-typed value degrades to a harmless
+ *       shipped default, but {@code getBoolean} cannot tell a wrong type from an absent key, so
+ *       {@code enabled: fasle}, {@code enabled: 'false'} (a quoted string, not a boolean) and
+ *       {@code enabled: 0} all yield {@code enabled=true} with no WARNING -- the mechanic stays on
+ *       for an operator who was trying to switch it off. ({@code false}, {@code off} and {@code no}
+ *       are all resolved as booleans by YAML and do work.) This fails open rather than closed and is
+ *       left that way for consistency with every other boolean key in {@code RedstoneStuffConfig},
+ *       which has the same property; changing it here alone would make one key in the file behave
+ *       unlike its neighbours.
+ *   <li><b>There is no upper bound on any <em>finite</em> value.</b> {@code radius: 5000} or {@code
+ *       damage: 1e9} is accepted as written: absurd is the operator's visible choice, not a
+ *       malfunction. Only the lower bounds are enforced, because only they can make a downstream
+ *       collaborator misbehave rather than merely behave absurdly -- most importantly {@code
+ *       arc.radius}, which {@code ArcTargetSelector} squares before comparing and therefore cannot
+ *       tell apart from its negative twin. A <em>non-finite</em> value is a different question and
+ *       <b>is</b> refused (see {@link #greaterThan} and {@link #atLeast}): {@code radius: .inf} is
+ *       not a big number an operator chose, it is a value with no magnitude at all, and it makes
+ *       {@code ArcTargetSelector}'s distance filter match every candidate while handing the world
+ *       query that gathers candidates an infinite box. Well-formedness, not policy.
  * </ul>
  *
  * <p>There is deliberately <b>no key controlling whether players can be arc targets</b>. Players
@@ -59,8 +75,19 @@ public record ChargeSettings(
         double radius,
         double arcDamage) {
 
+    /**
+     * The shipped {@code idle-reset-seconds} default, in the unit the operator actually writes.
+     *
+     * <p>The millis default is derived from this rather than the reverse. Dividing a millis constant
+     * back into seconds at the read sites -- {@code (int) (DEFAULTS.idleResetMillis() / 1000L)} --
+     * would floor silently, so a future millis default of {@code 8_500L} would make the absent-key
+     * path yield {@code 8_000} while {@link #defaults()} reported {@code 8_500}, and {@code
+     * from(emptyConfig, log)} would quietly stop equalling {@link #defaults()}.
+     */
+    private static final int DEFAULT_IDLE_SECONDS = 8;
+
     private static final ChargeSettings DEFAULTS =
-            new ChargeSettings(true, 3, 8_000L, 3, 5.0, 4.0);
+            new ChargeSettings(true, 3, DEFAULT_IDLE_SECONDS * 1000L, 3, 5.0, 4.0);
 
     private static final String BASE = "items.redstone-sword.charge.";
 
@@ -87,55 +114,112 @@ public record ChargeSettings(
 
         boolean enabled = root.getBoolean(BASE + "enabled", DEFAULTS.enabled());
 
-        int hitsToCharge = atLeast(
-                root.getInt(BASE + "hits-to-charge", DEFAULTS.hitsToCharge()),
-                1, DEFAULTS.hitsToCharge(), BASE + "hits-to-charge", "at least 1", logger);
+        int hitsToCharge = wholeNumberAtLeast(
+                root, BASE + "hits-to-charge", 1, DEFAULTS.hitsToCharge(), "", logger);
 
-        int idleSeconds = atLeast(
-                root.getInt(BASE + "idle-reset-seconds", (int) (DEFAULTS.idleResetMillis() / 1000L)),
-                1, (int) (DEFAULTS.idleResetMillis() / 1000L), BASE + "idle-reset-seconds",
-                "greater than 0", logger);
+        int idleSeconds = wholeNumberAtLeast(
+                root, BASE + "idle-reset-seconds", 1, DEFAULT_IDLE_SECONDS, "", logger);
 
-        int maxTargets = atLeast(
-                root.getInt(BASE + "arc.max-targets", DEFAULTS.maxTargets()),
-                0, DEFAULTS.maxTargets(), BASE + "arc.max-targets",
-                "0 or more (0 means feedback with no arc damage)", logger);
+        int maxTargets = wholeNumberAtLeast(
+                root, BASE + "arc.max-targets", 0, DEFAULTS.maxTargets(),
+                " (0 means feedback with no arc damage)", logger);
 
-        double radius = atLeastExclusive(
+        double radius = greaterThan(
                 root.getDouble(BASE + "arc.radius", DEFAULTS.radius()),
-                0.0, DEFAULTS.radius(), BASE + "arc.radius", "greater than 0", logger);
+                0.0, DEFAULTS.radius(), BASE + "arc.radius", "a finite number greater than 0",
+                logger);
 
-        double arcDamage = atLeastInclusive(
+        double arcDamage = atLeast(
                 root.getDouble(BASE + "arc.damage", DEFAULTS.arcDamage()),
-                0.0, DEFAULTS.arcDamage(), BASE + "arc.damage", "0 or more", logger);
+                0.0, DEFAULTS.arcDamage(), BASE + "arc.damage", "a finite number of 0 or more",
+                logger);
 
         return new ChargeSettings(
                 enabled, hitsToCharge, idleSeconds * 1000L, maxTargets, radius, arcDamage);
     }
 
-    private static int atLeast(
-            int value, int minimum, int fallback, String key, String requirement, Logger logger) {
-        if (value < minimum) {
+    /**
+     * Reads an int key with an inclusive lower bound, reporting the value the operator actually
+     * wrote.
+     *
+     * <p>This deliberately does not use {@link ConfigurationSection#getInt(String, int)}. That method
+     * funnels every {@code Number} through {@code Number#intValue()}, which truncates a fraction and
+     * <em>wraps</em> an out-of-range magnitude, so the range check downstream only ever saw a number
+     * the operator never typed. Two distinct bugs followed: {@code idle-reset-seconds: 4294967300}
+     * (which is {@code 2^32 + 4}) wrapped to {@code 4}, passed every check, and became four seconds
+     * instead of ~4.3 billion with nothing logged; and {@code 9000000000000000000} was refused with a
+     * WARNING saying it "is -494665728", sending the operator hunting through a file that contains no
+     * such number.
+     *
+     * <p>So the raw object is read instead and the operator's own value is both what gets checked and
+     * what the WARNING names. An out-of-{@code int}-range magnitude and a fractional value are
+     * refused rather than coerced, because a silently coerced value is worse than a documented
+     * fallback: the fallback is at least a number the operator can find in the shipped
+     * {@code config.yml}.
+     *
+     * <p>Reading the raw object cannot throw for any input. A missing key, and a key nested under a
+     * scalar such as {@code charge: false}, both resolve to {@code null} -- {@link
+     * ConfigurationSection#get(String)} walks a dotted path with
+     * {@code getConfigurationSection}, which returns {@code null} rather than throwing for a
+     * non-section -- and anything that is not a {@code Number} (a string, a list, a map) never
+     * reaches the message formatting.
+     *
+     * @param note appended to the requirement in the WARNING; {@code ""} for no note
+     */
+    private static int wholeNumberAtLeast(
+            ConfigurationSection root, String key, int minimum, int fallback, String note,
+            Logger logger) {
+        Object raw = root.get(key);
+        if (raw == null) {
+            return fallback; // absent, or nested under a scalar: the default, silently
+        }
+        if (!(raw instanceof Number number)) {
+            return fallback; // wrong type: indistinguishable from absent, by documented policy
+        }
+
+        // doubleValue() is exact for every int-range integer and, unlike intValue(), does not
+        // wrap: an out-of-range magnitude stays out of range here, and an unrepresentably large
+        // one (a BigInteger) becomes infinite rather than some plausible-looking small int.
+        double written = number.doubleValue();
+        if (!Double.isFinite(written)
+                || written != Math.floor(written)
+                || written < minimum
+                || written > Integer.MAX_VALUE) {
+            warn(key, raw, "a whole number from " + minimum + " to " + Integer.MAX_VALUE + note,
+                    fallback, logger);
+            return fallback;
+        }
+        return (int) written;
+    }
+
+    /**
+     * Exclusive lower bound, also rejecting non-finite values.
+     *
+     * <p>Both halves of the condition are load-bearing and neither is a tidier way of writing the
+     * other. {@link Double#isFinite} rejects the two infinities, which no comparison against a
+     * bound can catch -- {@code Infinity > 0} is simply true, and an infinite {@code arc.radius}
+     * would reach {@code ArcTargetSelector}, whose distance filter would then match every candidate.
+     * The negated comparison {@code !(value > bound)} rather than {@code value <= bound} is what
+     * catches {@code NaN}: every comparison involving {@code NaN} evaluates to {@code false}, so
+     * {@code value <= bound} would wave it straight through. It is kept in the negated form because
+     * that form is correct <em>independently</em> of the {@code isFinite} guard; "simplifying" it to
+     * {@code value <= bound} would look safe only for as long as the guard in front of it survives.
+     */
+    private static double greaterThan(
+            double value, double bound, double fallback, String key, String requirement,
+            Logger logger) {
+        if (!Double.isFinite(value) || !(value > bound)) {
             warn(key, value, requirement, fallback, logger);
             return fallback;
         }
         return value;
     }
 
-    private static double atLeastExclusive(
+    /** Inclusive lower bound. Same two-part condition and same reasoning as {@link #greaterThan}. */
+    private static double atLeast(
             double value, double bound, double fallback, String key, String requirement,
             Logger logger) {
-        if (!(value > bound)) {
-            warn(key, value, requirement, fallback, logger);
-            return fallback;
-        }
-        return value;
-    }
-
-    private static double atLeastInclusive(
-            double value, double bound, double fallback, String key, String requirement,
-            Logger logger) {
-        if (!(value >= bound)) {
+        if (!Double.isFinite(value) || !(value >= bound)) {
             warn(key, value, requirement, fallback, logger);
             return fallback;
         }

@@ -44,10 +44,13 @@ import org.bukkit.configuration.ConfigurationSection;
  *       left that way for consistency with every other boolean key in {@code RedstoneStuffConfig},
  *       which has the same property; changing it here alone would make one key in the file behave
  *       unlike its neighbours.
- *   <li><b>There is no upper bound on any <em>finite</em> value.</b> {@code radius: 5000} or {@code
- *       damage: 1e9} is accepted as written: absurd is the operator's visible choice, not a
- *       malfunction. Only the lower bounds are enforced, because only they can make a downstream
- *       collaborator misbehave rather than merely behave absurdly -- most importantly {@code
+ *   <li><b>There is no upper bound on any <em>finite</em> value, with one stated exception --
+ *       {@code hits-to-charge}, described after this list. Do not "restore consistency" by deleting
+ *       that bound; it is there to stop an {@link OutOfMemoryError} on the main thread.</b>
+ *       {@code radius: 5000} or {@code damage: 1e9} is accepted as written: absurd is the
+ *       operator's visible choice, not a malfunction. Otherwise only the lower bounds are enforced,
+ *       because only they can make a downstream collaborator misbehave rather than merely behave
+ *       absurdly -- most importantly {@code
  *       arc.radius}, which {@code ArcTargetSelector} squares before comparing and therefore cannot
  *       tell apart from its negative twin. A <em>non-finite</em> value is a different question and
  *       <b>is</b> refused (see {@link #realNumberGreaterThan} and {@link #realNumberAtLeast}):
@@ -60,15 +63,18 @@ import org.bukkit.configuration.ConfigurationSection;
  * <p><b>{@code hits-to-charge} is the one key with an upper bound</b>, and it is that policy's own
  * stated exception rather than a reversal of it: it is bounded because it can make a downstream
  * collaborator <em>misbehave</em>, not merely behave absurdly. {@code ChargeFeedback} renders one
- * meter character per hit and spawns {@code 4 * level} particles, so {@code hits-to-charge:
- * 2000000000} makes the first sword hit build a two-billion-character action bar and throw
- * {@link OutOfMemoryError} out of the damage event on the main thread, and {@code 600000000} silently
- * overflows the particle multiplication to a negative count. The bound is {@value #MAX_HITS_TO_CHARGE},
- * and it follows from the presentation rather than from taste: the meter is one character per hit and
- * an action bar cannot usefully display anywhere near {@value #MAX_HITS_TO_CHARGE} characters, so
- * past that point the feedback cannot render no matter what the rest of the mechanic does. Over the
- * bound is treated like every other invalid value -- a WARNING naming the key, and the shipped
- * default.
+ * meter character per hit, so {@code hits-to-charge: 2000000000} makes the <em>first</em> sword hit
+ * build a two-billion-character action bar and throw {@link OutOfMemoryError} out of the damage event
+ * on the main thread. The meter is what actually binds: {@code 4 * level} would also overflow, but
+ * only above {@code level > 536870911}, and {@code ChargeTracker} caps {@code level} at
+ * {@code hitsToCharge} -- so the heap gives out on hit one, long before the multiplication could.
+ * Do not relax this bound on the reasoning that the overflow needs 536 million; what limits it is
+ * what an action bar can render and what the meter costs to build.
+ *
+ * <p>The bound is {@value #MAX_HITS_TO_CHARGE}, and it follows from the presentation rather than from
+ * taste: an action bar cannot usefully display anywhere near that many characters, so past that point
+ * the feedback cannot render no matter what the rest of the mechanic does. Over the bound is treated
+ * like every other invalid value -- a WARNING naming the key, and the shipped default.
  *
  * <p>There is deliberately <b>no key controlling whether players can be arc targets</b>. Players
  * are never valid arc targets and that is not configurable.

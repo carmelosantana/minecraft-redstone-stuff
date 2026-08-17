@@ -84,6 +84,9 @@ items:
       enabled: true
 
       # Charge level after which the next hit discharges. With 3, hits 1-3 build and hit 4 arcs.
+      # Must be a whole number from 1 to 64; anything else warns and falls back to 3. The upper
+      # bound exists because the action-bar readout draws one character per hit, so a huge value
+      # cannot render at all -- it is the only key here with a maximum.
       hits-to-charge: 3
 
       # Seconds without a hit before charge resets. Stops a player charging up on a harmless mob and

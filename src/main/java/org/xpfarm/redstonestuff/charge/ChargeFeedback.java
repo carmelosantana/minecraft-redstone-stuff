@@ -26,7 +26,8 @@ import org.bukkit.entity.Player;
  * implementation detail. The mechanic is built from particles, sounds and action bars -- things the
  * server tells the client to do -- because the alternative was ruled out: the premise this mechanic
  * was designed on is that Geyser cannot carry custom item attributes (GeyserMC/Geyser#6266) or
- * enchantment tooltips to a Bedrock client, so a stat-based power would be felt and never explained.
+ * custom enchantment tooltips (GeyserMC/Geyser#5024) to a Bedrock client, so a stat-based power would
+ * be felt and never explained.
  * Server-driven effects are the channel chosen because they are the channel Geyser has a chance of
  * translating. Whether each one actually arrives on Bedrock and reads as intended is a separate
  * question, deliberately not asserted here -- see below.
@@ -91,11 +92,13 @@ import org.bukkit.entity.Player;
  * deserialised location, or one whose world has since unloaded) is not usable here; nothing in this
  * class tries to recover from it.
  *
- * <p>Nothing here bounds its own workload. The particle count {@code 4 * level} and the meter's
- * length both scale with {@code hits-to-charge}, and neither is clamped in this class -- the bound
- * lives in {@link ChargeSettings}, which caps {@code hits-to-charge} at 64 precisely so that this
- * class cannot be handed a number that overflows the multiplication or asks for a string too long
- * to allocate. If that cap is ever raised, these two expressions are what has to be re-examined.
+ * <p>Nothing here bounds its own workload, and {@code level} is an unvalidated {@code int}. Both the
+ * particle count {@code 4 * level} and the meter's length are contained by a chain outside this class,
+ * so it is worth naming the whole chain rather than just its last link: {@link ChargeSettings} caps
+ * {@code hits-to-charge} at 64, and {@code ChargeTracker} never returns a level above
+ * {@code hitsToCharge} (it discharges at that threshold instead of climbing past it). Remove either
+ * link and these two expressions are unbounded again -- so a future caller that sources {@code level}
+ * from anywhere other than {@code ChargeTracker} owns that bound itself.
  *
  * <h2>Glyphs</h2>
  *

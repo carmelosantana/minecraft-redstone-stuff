@@ -11,6 +11,7 @@ package org.xpfarm.redstonestuff.charge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.UUID;
@@ -67,6 +68,7 @@ final class ChargeTrackerTest {
         tracker.recordHit(player, 1_000L);
         ChargeResult inside = tracker.recordHit(player, 1_000L + IDLE_MS - 1L);
         assertEquals(2, inside.level());
+        assertFalse(inside.discharged(), "a continued charge below the threshold must not discharge");
     }
 
     /** The boundary is pinned deliberately: exactly idleResetMillis later still counts as idle. */
@@ -123,9 +125,11 @@ final class ChargeTrackerTest {
         ChargeTracker tracker = tracker();
         UUID player = UUID.randomUUID();
 
+        ChargeResult last = null;
         for (int i = 0; i < HITS + 1; i++) {
-            tracker.recordHit(player, 1_000L + i);
+            last = tracker.recordHit(player, 1_000L + i);
         }
+        assertTrue(last.discharged(), "the entry must be removed by the discharging hit, not an earlier one");
         assertEquals(0, tracker.trackedPlayers(), "a discharge must not leave a zeroed entry behind");
     }
 
@@ -136,5 +140,30 @@ final class ChargeTrackerTest {
 
         assertEquals(1, tracker.recordHit(player, 1_000L).level());
         assertTrue(tracker.recordHit(player, 1_100L).discharged());
+    }
+
+    /**
+     * The {@code hitsToCharge >= 1} guard is what makes "a fresh state cannot immediately discharge"
+     * true: with 0, {@code level >= hitsToCharge} would hold on the very first hit and every hit
+     * would discharge. Pinned here so a weakened guard fails a test instead of shipping.
+     */
+    @Test
+    void hitsToChargeBelowOneThrows() {
+        assertThrows(IllegalArgumentException.class, () -> new ChargeTracker(0, IDLE_MS));
+        assertThrows(IllegalArgumentException.class, () -> new ChargeTracker(-1, IDLE_MS));
+    }
+
+    @Test
+    void nonPositiveIdleResetMillisThrows() {
+        assertThrows(IllegalArgumentException.class, () -> new ChargeTracker(HITS, 0L));
+        assertThrows(IllegalArgumentException.class, () -> new ChargeTracker(HITS, -1L));
+    }
+
+    @Test
+    void nullPlayerThrowsNullPointerException() {
+        ChargeTracker tracker = tracker();
+
+        assertThrows(NullPointerException.class, () -> tracker.recordHit(null, 1_000L));
+        assertThrows(NullPointerException.class, () -> tracker.clear(null));
     }
 }

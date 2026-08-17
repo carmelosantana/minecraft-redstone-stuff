@@ -60,6 +60,11 @@ public final class ChargeTracker {
      * <p>A gap of {@code idleResetMillis} or more since the player's previous hit discards the old
      * charge and starts from 1. The boundary is inclusive-reset: exactly {@code idleResetMillis}
      * later counts as idle.
+     *
+     * <p>Callers must supply {@code nowMillis} from a monotonically non-decreasing source: the idle
+     * check is {@code nowMillis - lastHitMillis >= idleResetMillis}, so a backwards clock step (an
+     * NTP correction, for instance) yields a negative delta that reads as "not idle" and silently
+     * continues a charge that should have reset.
      */
     public ChargeResult recordHit(UUID player, long nowMillis) {
         Objects.requireNonNull(player, "player");

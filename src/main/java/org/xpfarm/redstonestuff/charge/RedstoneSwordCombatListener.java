@@ -82,9 +82,13 @@ import org.xpfarm.redstonestuff.item.RedstoneSword;
  * wart, not defended as an improvement.
  *
  * <p>It buys no freshness, and previous versions of this Javadoc wrongly claimed it did. Everything
- * between the two queries is a pure read -- the candidate loop, {@code ArcTargetSelector.select} and
- * an {@code isEmpty()} check -- so nothing yields, fires an event or advances a tick, and on the
- * main thread the two queries cannot observe different state. The window is zero-width. The real
+ * between the two queries is a pure read -- as of this writing the candidate loop,
+ * {@code ArcTargetSelector.select}, an {@code isEmpty()} check and a {@code Set} copy, though treat
+ * that as an illustration rather than an authoritative inventory: what matters is the property, which
+ * is that nothing in the window yields, fires an event or advances a tick. While that holds, the two
+ * queries cannot observe different state on the main thread and the window is zero-width. Anything
+ * inserted there that breaks the property (calling an event, hopping the scheduler) invalidates this
+ * paragraph rather than merely extending its list. The real
  * stale-snapshot exposure is <em>inside</em> the damage loop, which iterates one snapshot while
  * {@code damage()} runs and can kill entities the loop has not reached yet; the second query does
  * nothing about that. That exposure is tolerated, and moving to a cached map would neither fix nor
@@ -122,12 +126,25 @@ public final class RedstoneSwordCombatListener implements Listener {
      * reserved for also keeps the arc's nested {@code EntityDamageByEntityEvent} chain out of the
      * worst possible slot, where every other plugin has already committed state for the outer event.
      *
-     * <p>The cancellation property {@code MONITOR} was originally chosen for survives essentially
-     * intact, because protection plugins cancel at {@code LOWEST} through {@code HIGH}, all of which
-     * run before this. One honest cost: at {@code HIGHEST}, {@link EntityDamageEvent#getFinalDamage()}
-     * is not strictly final, since a {@code MONITOR} handler could still alter a damage modifier.
-     * That only affects the coarse "damage &gt; 0" gate below, whose purpose is not to meter damage
-     * but to avoid charging from a fully blocked hit.
+     * <p>The cancellation property {@code MONITOR} was originally chosen for mostly survives, because
+     * protection plugins <em>conventionally</em> cancel at {@code LOWEST} through {@code HIGH}, all of
+     * which run before this. That is a convention third-party plugins follow, not something this
+     * repository can verify, which leads to the two costs of the choice -- both real, and neither
+     * hypothetical:
+     *
+     * <ol>
+     *   <li><b>A canceller at {@code HIGHEST} can lose to us.</b> Within one priority, handler order
+     *       is registration order ({@code HandlerList} keeps an {@code ArrayList} per priority), so a
+     *       protection plugin that registers at {@code HIGHEST} precisely to win, and happens to bake
+     *       after RedstoneStuff, will cancel an event this handler has already arced from -- dealing
+     *       damage inside a region that should have blocked it. Under {@code MONITOR} that was
+     *       impossible. It is accepted because the alternative reintroduces the strictly worse
+     *       mutating-at-{@code MONITOR} hazard above.
+     *   <li><b>{@link EntityDamageEvent#getFinalDamage()} is not strictly final here</b>, since a
+     *       {@code MONITOR} handler could still alter a damage modifier. That only affects the coarse
+     *       "damage &gt; 0" gate below, whose purpose is not to meter damage but to avoid charging
+     *       from a fully blocked hit.
+     * </ol>
      */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onEntityDamageByEntity(EntityDamageByEntityEvent event) {
@@ -175,8 +192,9 @@ public final class RedstoneSwordCombatListener implements Listener {
         long nowMillis = System.nanoTime() / 1_000_000L;
         ChargeResult result = tracker.recordHit(player.getUniqueId(), nowMillis);
 
-        // One read, used by both effects: the feedback and the arc are then provably co-located, and
-        // cannot drift apart if the victim moves or dies between two separate getLocation() calls.
+        // One read instead of two, used by both the feedback and the arc. This is tidiness, not a
+        // fix: only feedback.onDischarge sits between here and the arc, so no tick advances and two
+        // separate reads could not have drifted apart either.
         Location victimLocation = victim.getLocation();
 
         if (!result.discharged()) {
@@ -236,7 +254,9 @@ public final class RedstoneSwordCombatListener implements Listener {
             return;
         }
         // A Set, because the loop below tests membership once per nearby entity: List#contains would
-        // make that O(n*m). The selector already returns distinct ids, so nothing is lost by copying.
+        // make that O(n*m). Distinctness comes from getNearbyEntities yielding distinct entities, NOT
+        // from the selector, which maps ids straight through without deduplicating -- so keep
+        // Set.copyOf, which tolerates duplicates. Set.of would throw on one.
         Set<UUID> chosenIds = Set.copyOf(chosen);
 
         // runGuarded owns the release, including on the exception path, so there is no try/finally
@@ -245,7 +265,8 @@ public final class RedstoneSwordCombatListener implements Listener {
         // branch.
         guard.runGuarded(() -> {
             for (Entity nearby : origin.getWorld().getNearbyEntities(origin, radius, radius, radius)) {
-                if (nearby instanceof LivingEntity living && chosenIds.contains(living.getUniqueId())) {
+                if (nearby instanceof LivingEntity living
+                        && chosenIds.contains(living.getUniqueId())) {
                     // Attribute the damage to the player so kills credit them and loot behaves.
                     living.damage(settings.arcDamage(), player);
                 }

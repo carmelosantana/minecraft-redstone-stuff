@@ -20,12 +20,17 @@ import java.util.Objects;
  * consumes. Unguarded, the listener sees its own arc, builds charge from it, and can discharge
  * again -- a cascade that grows with the number of mobs in range.
  *
- * <p>A plain field is correct here because Bukkit events are main-thread, and that is the whole of
- * the reason. Note that {@code compareAndSet} on an {@code AtomicBoolean} <em>would</em> now be a
- * real guarantee, since {@link #runGuarded(Runnable)} performs the check and the set inside one
- * method -- so if this ever needs to hold off the main thread (Folia's regionised threading, an
- * async damage source), the fix is that one-line swap, not coarse synchronisation. It is a plain
- * field today because nothing needs more, not because more is unachievable.
+ * <p>A plain field is correct here because Bukkit events are main-thread. It is plain because nothing
+ * needs more, not because more is unachievable.
+ *
+ * <p>If this ever has to hold off the main thread (Folia's regionised threading, an async damage
+ * source), <strong>do not reach for {@code volatile} or {@code AtomicBoolean}</strong>. The question
+ * this latch answers is "is <em>this</em> call stack already inside <em>our own</em> arc loop", and a
+ * single shared flag -- atomic or not -- answers "is <em>any</em> thread inside". That turns a
+ * re-entrancy guard into a global mutex: one region's arc would suppress another region's perfectly
+ * legitimate sword hit, silently, since the refusal is a returned value rather than a throw. Making
+ * the test-and-set atomic does not help, because atomicity was never what was missing. Per-thread
+ * state is the answer.
  *
  * <h2>Why the latch is not exposed directly</h2>
  *
@@ -70,13 +75,16 @@ public final class ReentrancyGuard {
      * Whether the latch is currently held.
      *
      * <p><strong>The combat listener's early-out on this is required for correctness, not a
-     * micro-optimisation -- do not remove it.</strong> The guard wraps only the arc's damage-application
-     * loop, not the whole event handler. An arc-generated {@code EntityDamageByEntityEvent} therefore
+     * micro-optimisation -- do not remove it.</strong> The guard wraps only the arc's
+     * damage-application loop, not the whole event handler. An arc-generated
+     * {@code EntityDamageByEntityEvent} therefore
      * reaches the handler like any other, and without this early-out it would run the handler's full
-     * body first: charge would be incremented from the plugin's own arc damage and discharge feedback
-     * would fire, with {@link #runGuarded(Runnable)} refusing only afterwards, once the counter had
-     * already been corrupted. That is the charge inflation and cascade this class exists to prevent,
-     * and because the refusal is returned rather than thrown, nothing would appear in the log.
+     * body first, incrementing charge from the plugin's own arc damage. On the hits that do not reach
+     * the discharge threshold -- the common case -- the handler returns before {@code arc()} is called
+     * at all, so {@link #runGuarded(Runnable)} never even gets the chance to refuse; on the hit that
+     * does discharge, it refuses only after the counter has already been corrupted. Either way the
+     * result is the charge inflation and cascade this class exists to prevent, and because the refusal
+     * is a returned value rather than a throw, nothing would appear in the log.
      */
     public boolean isInside() {
         return inside;

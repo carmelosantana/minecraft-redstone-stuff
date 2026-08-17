@@ -27,10 +27,20 @@ import java.util.Objects;
  * source), <strong>do not reach for {@code volatile} or {@code AtomicBoolean}</strong>. The question
  * this latch answers is "is <em>this</em> call stack already inside <em>our own</em> arc loop", and a
  * single shared flag -- atomic or not -- answers "is <em>any</em> thread inside". That turns a
- * re-entrancy guard into a global mutex: one region's arc would suppress another region's perfectly
- * legitimate sword hit, silently, since the refusal is a returned value rather than a throw. Making
- * the test-and-set atomic does not help, because atomicity was never what was missing. Per-thread
- * state is the answer.
+ * re-entrancy guard into something worse than a mutex -- it does not block, it drops the work: one
+ * region's arc would suppress another region's perfectly legitimate sword hit, silently. Making the
+ * test-and-set atomic does not help; it only makes the suppression reliable instead of intermittent,
+ * because atomicity was never what was missing.
+ *
+ * <p>Per-thread state is the right <em>direction</em> but is not by itself sufficient, and it is worth
+ * knowing why before reaching for it. A real Folia port cannot damage neighbours inline the way
+ * {@code arc()} does, since an entity may only be touched from its own region; it would have to
+ * dispatch per target through that entity's scheduler. The resulting damage event then arrives on the
+ * <em>target's</em> thread, where a {@code ThreadLocal} reads {@code false} and the initiating thread
+ * has long since released it -- so cross-region arc damage would read as a fresh sword hit and the
+ * charge inflation would be back, while same-region testing looked fine. At that point the guard has
+ * to key on the damage being ours (an arc-identity token carried with it), not on which thread is
+ * running.
  *
  * <h2>Why the latch is not exposed directly</h2>
  *
@@ -82,9 +92,13 @@ public final class ReentrancyGuard {
      * body first, incrementing charge from the plugin's own arc damage. On the hits that do not reach
      * the discharge threshold -- the common case -- the handler returns before {@code arc()} is called
      * at all, so {@link #runGuarded(Runnable)} never even gets the chance to refuse; on the hit that
-     * does discharge, it refuses only after the counter has already been corrupted. Either way the
-     * result is the charge inflation and cascade this class exists to prevent, and because the refusal
-     * is a returned value rather than a throw, nothing would appear in the log.
+     * does discharge, it refuses only after the counter has already been corrupted.
+     *
+     * <p>Note what each protection actually buys, since they are easy to conflate: the latch alone
+     * bounds the <em>cascade</em> -- with the early-out gone, {@code runGuarded} still refuses the
+     * nested {@code arc()}, so no further damage is applied. What this early-out uniquely prevents is
+     * the charge inflation and the spurious discharge feedback that fires with it. Neither leaves a
+     * trace: the handler simply returns, and a refusal is a returned value rather than a throw.
      */
     public boolean isInside() {
         return inside;

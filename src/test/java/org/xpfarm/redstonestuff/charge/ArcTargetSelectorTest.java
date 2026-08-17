@@ -11,6 +11,7 @@ package org.xpfarm.redstonestuff.charge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -129,5 +130,18 @@ final class ArcTargetSelectorTest {
     @Test
     void anEmptyCandidateListYieldsNoTargets() {
         assertTrue(ArcTargetSelector.select(List.of(), UUID.randomUUID(), MAX, RADIUS).isEmpty());
+    }
+
+    @Test
+    void nullCandidateListThrowsNullPointerException() {
+        // Asserts the message, not just the type: without the explicit guard the stream would
+        // throw an unnamed NPE anyway, and the maxTargets == 0 case would return early instead.
+        NullPointerException thrown = assertThrows(NullPointerException.class,
+                () -> ArcTargetSelector.select(null, UUID.randomUUID(), MAX, RADIUS));
+        assertEquals("candidates", thrown.getMessage());
+
+        NullPointerException whenCapped = assertThrows(NullPointerException.class,
+                () -> ArcTargetSelector.select(null, UUID.randomUUID(), 0, RADIUS));
+        assertEquals("candidates", whenCapped.getMessage());
     }
 }

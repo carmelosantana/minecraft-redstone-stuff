@@ -70,3 +70,33 @@ items:
     enabled: true
     # Register the crafting recipe (two redstone blocks over a stick).
     recipe: true
+
+    # Charge & discharge. Hitting a living target builds charge; once charged, the NEXT hit releases
+    # an arc to nearby mobs. Charge is held in memory per player, decays when idle, and is cleared on
+    # death and disconnect -- it belongs to the fight, not to the item, so nothing is written to the
+    # sword itself.
+    #
+    # Every effect here is server-driven (particles, sound, action bar, direct damage), which is why
+    # it reads identically to Java and Bedrock players. A power expressed as an item STAT would not:
+    # Geyser cannot show custom item attributes to Bedrock clients, so they would feel the effect and
+    # never see why.
+    charge:
+      enabled: true
+
+      # Charge level after which the next hit discharges. With 3, hits 1-3 build and hit 4 arcs.
+      hits-to-charge: 3
+
+      # Seconds without a hit before charge resets. Stops a player charging up on a harmless mob and
+      # carrying it into a real fight.
+      idle-reset-seconds: 8
+
+      arc:
+        # How many nearby mobs one discharge reaches. 0 is legal and means "keep the charge feedback
+        # but deal no arc damage".
+        max-targets: 3
+
+        # Arc reach in blocks.
+        radius: 5.0
+
+        # Damage dealt to each arced mob.
+        damage: 4.0

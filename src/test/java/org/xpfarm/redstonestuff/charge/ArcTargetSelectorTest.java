@@ -112,8 +112,10 @@ final class ArcTargetSelectorTest {
 
         List<UUID> selected = ArcTargetSelector.select(
                 List.of(mob(beyondCap, 4.0), mob(furthest, 3.0), mob(nearest, 1.0), mob(middle, 2.0)),
-                victim, 3, RADIUS);
+                victim, MAX, RADIUS);
 
+        // The expected list is written out for MAX == 3; retuning MAX means rewriting it (and the
+        // candidate list, so there is still one candidate past the cap) rather than just this call.
         assertEquals(List.of(nearest, middle, furthest), selected);
     }
 
@@ -125,6 +127,13 @@ final class ArcTargetSelectorTest {
                 List.of(mob(UUID.randomUUID(), 1.0)), victim, 0, RADIUS);
 
         assertTrue(selected.isEmpty(), "max-targets: 0 means feedback only, no arc damage");
+
+        // Pins the guard as <= rather than == 0: a negative cap must never reach Stream.limit,
+        // which throws IllegalArgumentException on a negative argument.
+        List<UUID> whenNegative = ArcTargetSelector.select(
+                List.of(mob(UUID.randomUUID(), 1.0)), victim, -1, RADIUS);
+
+        assertTrue(whenNegative.isEmpty(), "a negative max-targets must return empty, not throw");
     }
 
     @Test

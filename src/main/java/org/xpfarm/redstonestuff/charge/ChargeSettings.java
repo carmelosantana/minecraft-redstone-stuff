@@ -57,11 +57,25 @@ import org.bukkit.configuration.ConfigurationSection;
  *       policy.
  * </ul>
  *
+ * <p><b>{@code hits-to-charge} is the one key with an upper bound</b>, and it is that policy's own
+ * stated exception rather than a reversal of it: it is bounded because it can make a downstream
+ * collaborator <em>misbehave</em>, not merely behave absurdly. {@code ChargeFeedback} renders one
+ * meter character per hit and spawns {@code 4 * level} particles, so {@code hits-to-charge:
+ * 2000000000} makes the first sword hit build a two-billion-character action bar and throw
+ * {@link OutOfMemoryError} out of the damage event on the main thread, and {@code 600000000} silently
+ * overflows the particle multiplication to a negative count. The bound is {@value #MAX_HITS_TO_CHARGE},
+ * and it follows from the presentation rather than from taste: the meter is one character per hit and
+ * an action bar cannot usefully display anywhere near {@value #MAX_HITS_TO_CHARGE} characters, so
+ * past that point the feedback cannot render no matter what the rest of the mechanic does. Over the
+ * bound is treated like every other invalid value -- a WARNING naming the key, and the shipped
+ * default.
+ *
  * <p>There is deliberately <b>no key controlling whether players can be arc targets</b>. Players
  * are never valid arc targets and that is not configurable.
  *
  * @param enabled whether the charge mechanic runs at all; when false the sword stays cosmetic
- * @param hitsToCharge charge level after which the next hit discharges
+ * @param hitsToCharge charge level after which the next hit discharges; 1 to
+ *     {@value #MAX_HITS_TO_CHARGE}, the only key with an upper bound
  * @param idleResetMillis inactivity before charge resets, stored in millis to match
  *     {@link ChargeTracker}'s parameter and avoid a unit conversion at the call site
  * @param maxTargets arc target cap; {@code 0} legally means feedback without arc damage
@@ -86,6 +100,14 @@ public record ChargeSettings(
      * from(emptyConfig, log)} would quietly stop equalling {@link #defaults()}.
      */
     private static final int DEFAULT_IDLE_SECONDS = 8;
+
+    /**
+     * The only upper bound in this record, and the reasoning is in the class Javadoc: the action-bar
+     * meter is one character per hit, so beyond this the feedback cannot render regardless, while a
+     * genuinely large value hands {@code ChargeFeedback} an {@link OutOfMemoryError} on the main
+     * thread.
+     */
+    private static final int MAX_HITS_TO_CHARGE = 64;
 
     private static final ChargeSettings DEFAULTS =
             new ChargeSettings(true, 3, DEFAULT_IDLE_SECONDS * 1000L, 3, 5.0, 4.0);
@@ -115,8 +137,9 @@ public record ChargeSettings(
 
         boolean enabled = root.getBoolean(BASE + "enabled", DEFAULTS.enabled());
 
-        int hitsToCharge = wholeNumberAtLeast(
-                root, BASE + "hits-to-charge", 1, DEFAULTS.hitsToCharge(), "", logger);
+        int hitsToCharge = wholeNumberInRange(
+                root, BASE + "hits-to-charge", 1, MAX_HITS_TO_CHARGE, DEFAULTS.hitsToCharge(), "",
+                logger);
 
         int idleSeconds = wholeNumberAtLeast(
                 root, BASE + "idle-reset-seconds", 1, DEFAULT_IDLE_SECONDS, "", logger);
@@ -161,6 +184,21 @@ public record ChargeSettings(
     private static int wholeNumberAtLeast(
             ConfigurationSection root, String key, int minimum, int fallback, String note,
             Logger logger) {
+        return wholeNumberInRange(root, key, minimum, Integer.MAX_VALUE, fallback, note, logger);
+    }
+
+    /**
+     * Reads an int key with both bounds inclusive. Same raw read and same reporting as
+     * {@link #wholeNumberAtLeast}, which is this method with {@code maximum} at
+     * {@link Integer#MAX_VALUE} -- the representable limit, which is not a policy bound, so a key
+     * that passes it is unbounded above in the sense the class Javadoc means.
+     *
+     * <p>Only {@code hits-to-charge} passes anything smaller (see the class Javadoc for why that key
+     * earns a bound and the others do not).
+     */
+    private static int wholeNumberInRange(
+            ConfigurationSection root, String key, int minimum, int maximum, int fallback,
+            String note, Logger logger) {
         Object raw = raw(root, key);
         if (raw == null) {
             return fallback; // absent, or nested under a scalar: the default, silently
@@ -176,8 +214,8 @@ public record ChargeSettings(
         if (!Double.isFinite(written)
                 || written != Math.floor(written)
                 || written < minimum
-                || written > Integer.MAX_VALUE) {
-            warn(key, raw, "a whole number from " + minimum + " to " + Integer.MAX_VALUE + note,
+                || written > maximum) {
+            warn(key, raw, "a whole number from " + minimum + " to " + maximum + note,
                     fallback, logger);
             return fallback;
         }

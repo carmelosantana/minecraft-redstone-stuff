@@ -146,6 +146,48 @@ final class ChargeSettingsTest {
         assertTrue(handler.level(Level.WARNING).get(0).getMessage().contains("hits-to-charge"));
     }
 
+    /**
+     * {@code hits-to-charge} is the one key with an upper bound, and this is why it earns one: the
+     * action bar meter {@code ChargeFeedback} renders is one character per hit, so a large value is
+     * not merely absurd -- {@code 2000000000} makes the first sword hit build a two-billion-character
+     * string and throw {@link OutOfMemoryError} out of the damage event on the main thread. Over the
+     * bound is handled like every other invalid value: a WARNING naming the key, and the default.
+     */
+    @Test
+    void aHitsToChargeOverTheUpperBoundWarnsAndFallsBack() {
+        Logger[] log = new Logger[1];
+        RecordingHandler handler = newLogger(log);
+
+        ChargeSettings settings = ChargeSettings.from(section("""
+                items:
+                  redstone-sword:
+                    charge:
+                      hits-to-charge: 65
+                """), log[0]);
+
+        assertEquals(3, settings.hitsToCharge());
+        assertEquals(ChargeSettings.defaults().hitsToCharge(), settings.hitsToCharge());
+        assertEquals(1, handler.level(Level.WARNING).size());
+        assertTrue(handler.level(Level.WARNING).get(0).getMessage().contains("hits-to-charge"));
+    }
+
+    /** The bound is inclusive: 64 is a legal, if silly, choice and is accepted as written. */
+    @Test
+    void theLargestLegalHitsToChargeIsAccepted() {
+        Logger[] log = new Logger[1];
+        RecordingHandler handler = newLogger(log);
+
+        ChargeSettings settings = ChargeSettings.from(section("""
+                items:
+                  redstone-sword:
+                    charge:
+                      hits-to-charge: 64
+                """), log[0]);
+
+        assertEquals(64, settings.hitsToCharge());
+        assertTrue(handler.level(Level.WARNING).isEmpty());
+    }
+
     @Test
     void aNonPositiveIdleResetWarnsAndFallsBack() {
         Logger[] log = new Logger[1];

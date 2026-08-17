@@ -22,46 +22,97 @@ import org.bukkit.entity.Player;
  *
  * <h2>Why this is effects-only</h2>
  *
- * <p>Everything here is server-driven, so Geyser translates it and Bedrock players see the same
- * thing Java players do. That is the whole reason the mechanic is built from effects rather than
- * from an item stat: Geyser cannot show custom item attributes to a Bedrock client
- * (GeyserMC/Geyser#6266), so a stat-based power would be felt and never explained.
+ * <p>Every effect here is server-driven, and that is the design intent rather than an
+ * implementation detail. The mechanic is built from particles, sounds and action bars -- things the
+ * server tells the client to do -- because the alternative was ruled out: the premise this mechanic
+ * was designed on is that Geyser cannot carry custom item attributes (GeyserMC/Geyser#6266) or
+ * enchantment tooltips to a Bedrock client, so a stat-based power would be felt and never explained.
+ * Server-driven effects are the channel chosen because they are the channel Geyser has a chance of
+ * translating. Whether each one actually arrives on Bedrock and reads as intended is a separate
+ * question, deliberately not asserted here -- see below.
  *
  * <p>Deliberately untested. It touches Bukkit types throughout, and this project has no MockBukkit
  * by choice, so it is kept free of decisions -- no target selection, no damage, no branching beyond
  * a pitch calculation -- leaving nothing worth asserting.
  *
- * <p>The particle and sound constants are <em>intended</em> and were not verified against a Bedrock
- * client when written. Confirm each during the play-test and substitute freely if one does not
- * translate; nothing here depends on these specific identifiers, only on some server-driven effect
- * in each role.
+ * <p>The particle and sound identifiers are <em>intended</em> and were not verified against a
+ * Bedrock client when written. Confirm each during the play-test and substitute freely if one does
+ * not translate; nothing here depends on these specific identifiers, only on some server-driven
+ * effect in each role.
  *
- * <p>Two different claims about those constants are worth keeping apart. That each one <em>exists in
- * the API this compiles against</em> is verified: {@code Particle.ELECTRIC_SPARK},
+ * <p>Two different claims about those identifiers are worth keeping apart. That each one <em>exists
+ * in the API this compiles against</em> is verified: {@code Particle.ELECTRIC_SPARK},
  * {@code Sound.BLOCK_LEVER_CLICK} and {@code Sound.ENTITY_LIGHTNING_BOLT_THUNDER} were each read
  * out of the {@code paper-api} 26.1.2.build.74-stable jar, and the compiler would reject a
  * misspelling of any of them. That each one <em>reaches a Bedrock client and reads as intended</em>
  * is not verified and cannot be from a build; that is what the play-test is for.
+ *
+ * <h2>Why the two sounds are not {@code static final} constants</h2>
+ *
+ * <p>They must not be, and this is the one shape in this class that is load-bearing rather than
+ * stylistic -- do not "tidy" {@code Sound.BLOCK_LEVER_CLICK} and
+ * {@code Sound.ENTITY_LIGHTNING_BOLT_THUNDER} back into fields.
+ *
+ * <p>{@link Sound} is an <em>interface</em> in this API version, not an enum, and its constants are
+ * registry lookups: {@code org.bukkit.Sound}'s own class initialiser resolves each field through
+ * {@code Registry.SOUNDS}, and {@code Registry}'s initialiser calls
+ * {@code RegistryAccess.registryAccess()}, which throws
+ * {@code IllegalStateException("No RegistryAccess implementation found")} when no server is running.
+ * Held in {@code static final} fields of this class, that failure fired during <em>this class's</em>
+ * initialisation, and class-initialisation failure is sticky: the first touch threw
+ * {@link ExceptionInInitializerError} and every later access in the same JVM threw
+ * {@link NoClassDefFoundError} even once the server was up, so one confusing load-time trace would
+ * cost the sword all of its feedback for the whole session. Reproduced in a scratch JVM with
+ * paper-api on the classpath and no server, and confirmed gone after the move.
+ *
+ * <p>Referenced at the call site instead, {@code org.bukkit.Sound} is initialised at the moment of
+ * the {@code playSound} call, which only happens with a server running. Loading, initialising and
+ * instantiating {@code ChargeFeedback} -- from a unit test, from {@code onLoad()}, or from someone
+ * else's static initialiser -- is therefore safe.
+ *
+ * <p>{@code Particle.ELECTRIC_SPARK} stays a constant: {@link Particle} is a true enum in this API
+ * version, so it needs no registry and resolves with no server.
  *
  * <h2>Deliberately unenforced</h2>
  *
  * <p>Unlike {@link ChargeTracker}, the two effect methods do not null-check their arguments. They
  * are called only from this plugin's own hit handling, always with a player and a location that came
  * from the event being handled, so a null would be a wiring mistake in code this package owns rather
- * than untrusted input -- and it already fails immediately, on the first dereference, one frame
- * deeper than an explicit check would report it. The constructor does check {@code settings},
- * because that reference is stored and would otherwise fail later and further away.
+ * than untrusted input. Both nulls do surface without an explicit check, but not identically, and
+ * the difference is worth stating: {@code at} is dereferenced first, by {@code at.getWorld()}, so a
+ * null {@code at} fails before anything has happened; {@code player} is only touched after
+ * {@code spawnParticle} has already run, so a null {@code player} spawns the particles and
+ * <em>then</em> throws, leaving a half-applied effect rather than failing cleanly. The constructor
+ * does check {@code settings}, because that reference is stored and would otherwise fail later and
+ * further away.
  *
  * <p>{@code at} must carry a loaded world. {@link Location#getWorld()} is annotated
  * {@code @UndefinedNullability} in this API version, so a location built without one (a
  * deserialised location, or one whose world has since unloaded) is not usable here; nothing in this
  * class tries to recover from it.
+ *
+ * <p>Nothing here bounds its own workload. The particle count {@code 4 * level} and the meter's
+ * length both scale with {@code hits-to-charge}, and neither is clamped in this class -- the bound
+ * lives in {@link ChargeSettings}, which caps {@code hits-to-charge} at 64 precisely so that this
+ * class cannot be handed a number that overflows the multiplication or asks for a string too long
+ * to allocate. If that cap is ever raised, these two expressions are what has to be re-examined.
+ *
+ * <h2>Glyphs</h2>
+ *
+ * <p>{@code ⚡} and {@code ○} depend on each client's <em>default</em> font, on both editions:
+ * neither shipped resource pack contains a font asset ({@code src/main/resources/pack/} and
+ * {@code src/main/resources/bedrock/} hold textures, models, lang and metadata only), so nothing
+ * here guarantees either glyph renders for a Java client any more than for a Bedrock one. Both are
+ * plausible in a default font and neither was checked on a real client.
+ *
+ * <p>That risk is capped by pairing, not by the fonts. Every glyph sits beside text that carries the
+ * same meaning -- {@code Charged 2/3} next to the meter, {@code DISCHARGED} next to the bolt -- so a
+ * glyph that renders as a replacement box costs polish and not information; the player can still
+ * read their charge state.
  */
 public final class ChargeFeedback {
 
     private static final Particle CHARGE_PARTICLE = Particle.ELECTRIC_SPARK;
-    private static final Sound CHARGE_SOUND = Sound.BLOCK_LEVER_CLICK;
-    private static final Sound DISCHARGE_SOUND = Sound.ENTITY_LIGHTNING_BOLT_THUNDER;
 
     private final ChargeSettings settings;
 
@@ -81,9 +132,14 @@ public final class ChargeFeedback {
         int particles = 4 * level;
         at.getWorld().spawnParticle(CHARGE_PARTICLE, at, particles, 0.3, 0.3, 0.3, 0.0);
 
-        // Pitch climbs with charge so the player hears progress without reading anything.
+        // Pitch climbs with charge so the player hears progress without reading anything. The
+        // formula is calibrated for the shipped hits-to-charge: 3, where the top level lands on
+        // exactly 2.0f (0.8f + 0.4f * 3). hits-to-charge is operator-configurable, so a higher
+        // setting sends pitch past 2.0, outside the range Minecraft normally uses, and what the
+        // client then does with it is unspecified -- not verified against this API version either
+        // way, so do not assume it is clamped and do not assume it keeps rising.
         float pitch = 0.8f + (0.4f * level);
-        player.playSound(at, CHARGE_SOUND, 0.6f, pitch);
+        player.playSound(at, Sound.BLOCK_LEVER_CLICK, 0.6f, pitch);
 
         player.sendActionBar(Component.text(meter(level) + "  Charged " + level + "/"
                 + settings.hitsToCharge(), NamedTextColor.RED));
@@ -98,7 +154,7 @@ public final class ChargeFeedback {
     public void onDischarge(Player player, Location at) {
         at.getWorld().spawnParticle(CHARGE_PARTICLE, at, 40, 1.0, 1.0, 1.0, 0.1);
         // Quiet: a full-volume thunder clap indoors is startling, and this fires often.
-        player.playSound(at, DISCHARGE_SOUND, 0.4f, 1.6f);
+        player.playSound(at, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 0.4f, 1.6f);
         player.sendActionBar(Component.text("⚡ DISCHARGED", NamedTextColor.GOLD));
     }
 

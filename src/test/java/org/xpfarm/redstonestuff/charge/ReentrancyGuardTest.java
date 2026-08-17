@@ -9,71 +9,99 @@
  */
 package org.xpfarm.redstonestuff.charge;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /** Unit tests for {@link ReentrancyGuard}, the latch that stops an arc arcing from itself. */
 final class ReentrancyGuardTest {
 
     @Test
-    void theFirstEnterSucceeds() {
-        assertTrue(new ReentrancyGuard().tryEnter());
+    void theBodyRunsAndTheGuardReportsItRan() {
+        ReentrancyGuard guard = new ReentrancyGuard();
+        AtomicInteger runs = new AtomicInteger();
+
+        assertTrue(guard.runGuarded(runs::incrementAndGet));
+
+        assertEquals(1, runs.get());
     }
 
     @Test
-    void aSecondEnterWhileInsideIsRefused() {
+    void aReentrantCallIsRefusedAndItsBodyNeverRuns() {
         ReentrancyGuard guard = new ReentrancyGuard();
-        assertTrue(guard.tryEnter());
-        assertFalse(guard.tryEnter(), "re-entry must be refused, or an arc can arc from itself");
+        AtomicInteger innerRuns = new AtomicInteger();
+
+        assertTrue(guard.runGuarded(() -> {
+            assertFalse(
+                    guard.runGuarded(innerRuns::incrementAndGet),
+                    "re-entry must be refused, or an arc can arc from itself");
+            assertTrue(
+                    guard.isInside(),
+                    "a refused call must leave the latch HELD -- clearing it would let the next "
+                            + "arc-generated event look like a fresh sword hit");
+        }));
+
+        assertEquals(0, innerRuns.get(), "the refused body must not have run");
     }
 
     @Test
-    void enterSucceedsAgainAfterExit() {
+    void theGuardIsReusableAfterACompletedRun() {
         ReentrancyGuard guard = new ReentrancyGuard();
-        guard.tryEnter();
-        guard.exit();
-        assertTrue(guard.tryEnter(), "the guard must not latch shut permanently");
-    }
 
-    @Test
-    void isInsideReflectsTheCurrentState() {
-        ReentrancyGuard guard = new ReentrancyGuard();
-        assertFalse(guard.isInside());
-        guard.tryEnter();
-        assertTrue(guard.isInside());
-        guard.exit();
-        assertFalse(guard.isInside());
+        assertTrue(guard.runGuarded(() -> {}));
+
+        assertFalse(guard.isInside(), "a completed run must release the latch");
+        assertTrue(guard.runGuarded(() -> {}), "the guard must not latch shut permanently");
     }
 
     /**
-     * The reason {@code exit()} belongs in a {@code finally}: without it, one exception mid-arc
-     * leaves the guard shut and the listener permanently deaf, which would look like "the sword
-     * stopped working" with nothing pointing at the cause.
+     * The whole reason this class owns the {@code finally}: without it, one exception mid-arc leaves
+     * the guard shut and the listener permanently deaf, which would look like "the sword stopped
+     * working" with nothing pointing at the cause.
      */
     @Test
-    void exitInAFinallyReopensTheGuardAfterAnException() {
+    void aThrowingBodyStillReleasesTheLatch() {
         ReentrancyGuard guard = new ReentrancyGuard();
 
-        assertThrows(IllegalStateException.class, () -> {
-            if (guard.tryEnter()) {
-                try {
+        IllegalStateException thrown = assertThrows(
+                IllegalStateException.class,
+                () -> guard.runGuarded(() -> {
                     throw new IllegalStateException("boom mid-arc");
-                } finally {
-                    guard.exit();
-                }
-            }
-        });
+                }));
 
-        assertTrue(guard.tryEnter(), "an exception must not leave the guard latched shut");
+        assertEquals("boom mid-arc", thrown.getMessage(), "the original failure must propagate");
+        assertFalse(guard.isInside(), "an exception must not leave the guard latched shut");
+        assertTrue(guard.runGuarded(() -> {}), "the guard must still be usable after a failure");
     }
 
     @Test
-    void exitWithoutEnterIsHarmless() {
+    void isInsideIsHeldOnlyForTheDurationOfTheBody() {
         ReentrancyGuard guard = new ReentrancyGuard();
-        guard.exit();
-        assertTrue(guard.tryEnter());
+        assertFalse(guard.isInside());
+
+        guard.runGuarded(() -> assertTrue(guard.isInside(), "the latch is held while the body runs"));
+
+        assertFalse(guard.isInside());
+    }
+
+    @Test
+    void aNullBodyIsRejected() {
+        NullPointerException thrown =
+                assertThrows(NullPointerException.class, () -> new ReentrancyGuard().runGuarded(null));
+
+        assertEquals("body", thrown.getMessage());
+    }
+
+    @Test
+    void aRejectedNullBodyDoesNotLeaveTheLatchHeld() {
+        ReentrancyGuard guard = new ReentrancyGuard();
+
+        assertThrows(NullPointerException.class, () -> guard.runGuarded(null));
+
+        assertFalse(guard.isInside(), "a rejected call must not consume the latch");
     }
 }

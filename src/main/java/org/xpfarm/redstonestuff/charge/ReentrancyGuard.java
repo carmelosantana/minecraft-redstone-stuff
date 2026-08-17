@@ -9,6 +9,8 @@
  */
 package org.xpfarm.redstonestuff.charge;
 
+import java.util.Objects;
+
 /**
  * A one-deep latch that makes the plugin's own arc damage invisible to the plugin's own listener.
  *
@@ -22,36 +24,50 @@ package org.xpfarm.redstonestuff.charge;
  * or an {@code AtomicBoolean} would imply a cross-thread guarantee this class neither needs nor
  * could honour, since check-then-set is not atomic either way.
  *
- * <p>Callers must pair {@link #tryEnter()} with {@link #exit()} in a {@code finally}. See
- * {@code ReentrancyGuardTest#exitInAFinallyReopensTheGuardAfterAnException} for what goes wrong
- * otherwise: the guard latches shut and the sword silently stops working.
+ * <h2>Why the latch is not exposed directly</h2>
+ *
+ * <p>{@link #runGuarded(Runnable)} is the only way in, so the release cannot be forgotten. An
+ * {@code enter()}/{@code exit()} pair would put a {@code try}/{@code finally} on every caller, and a
+ * caller that omits it leaves the latch shut for the rest of the server's uptime -- the sword simply
+ * stops working, with nothing in the log pointing at the cause. Java cannot enforce that pairing at
+ * compile time, so the discipline lives here instead, where a test can hold it.
  */
 public final class ReentrancyGuard {
 
     private boolean inside;
 
-    /** @return {@code true} if the caller may proceed; {@code false} if already inside */
-    public boolean tryEnter() {
+    /**
+     * Runs {@code body} at most one level deep, releasing the latch afterwards even if it throws.
+     *
+     * <p>A re-entrant call does not run {@code body} at all and leaves the latch held, so the
+     * outermost call still owns the release. Any {@link RuntimeException} or {@link Error} from
+     * {@code body} propagates unchanged -- the latch is reopened on the way out rather than the
+     * failure being swallowed, because a guard that hid the original exception would trade a visible
+     * failure for an invisible one.
+     *
+     * @param body the work to run while the latch is held; must not be {@code null}
+     * @return {@code true} if {@code body} ran; {@code false} if a call was already in progress
+     */
+    public boolean runGuarded(Runnable body) {
+        Objects.requireNonNull(body, "body");
         if (inside) {
             return false;
         }
         inside = true;
+        try {
+            body.run();
+        } finally {
+            inside = false;
+        }
         return true;
     }
 
     /**
-     * Releases the latch. Safe to call when not inside.
+     * Whether the latch is currently held.
      *
-     * <p>An unbalanced call is deliberately tolerated rather than rejected: this method is meant to
-     * live in a {@code finally}, where the only safe behaviour is to reopen the latch unconditionally.
-     * Throwing on an unbalanced exit would replace a silently stuck sword with an exception raised
-     * from a {@code finally}, which would mask whatever the original failure was.
+     * <p>The combat listener reads this to drop an event outright before doing any other work, which
+     * is cheaper than entering the guard only to be refused.
      */
-    public void exit() {
-        inside = false;
-    }
-
-    /** Whether the latch is currently held. */
     public boolean isInside() {
         return inside;
     }

@@ -216,9 +216,23 @@ Unit tests, no server required:
    warns and falls back without throwing.
 
 The **re-entrancy guard** is the one piece of listener logic that must be tested despite living next
-to Bukkit types. Extract it into a small, server-free holder (an object with `tryEnter()` /
-`exit()`) so the guard itself is unit-testable, including that `exit()` runs after an exception.
-Do not leave it as an untested bare boolean inside the listener.
+to Bukkit types. Extract it into a small, server-free holder so the guard itself is unit-testable,
+including that the latch is released after an exception. Do not leave it as an untested bare boolean
+inside the listener.
+
+> **Amendment, approved 2026-08-17.** This section originally specified "an object with `tryEnter()` /
+> `exit()`". That shape was implemented, reviewed, and rejected: an `enter`/`exit` pair puts the
+> `try`/`finally` on every caller, and its exception test could only place that `finally` in the test
+> itself — so the test asserted a property of the test, not of the guard, and the class could not hold
+> the discipline it existed to hold. Java cannot enforce the pairing at compile time, and a caller
+> that omits it latches the guard shut for the rest of the server's uptime, silently.
+>
+> The shipped guard exposes `runGuarded(Runnable)` and `isInside()` instead, moving the
+> `try`/`finally` inside the class where a test can pin it. The requirement this section states — that
+> release-after-exception be unit-tested — is *better* met by the new shape, not waived. See the
+> matching amendment in
+> [`docs/superpowers/plans/2026-08-17-redstone-sword-charge.md`](../plans/2026-08-17-redstone-sword-charge.md)
+> Task 3 for the rationale and the superseded code.
 
 Not unit-testable, and to be declared as such rather than faked: the listener's event handling,
 `World#getNearbyEntities`, particle/sound emission, and action-bar delivery.

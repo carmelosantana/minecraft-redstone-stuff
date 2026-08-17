@@ -20,17 +20,21 @@ import java.util.Objects;
  * consumes. Unguarded, the listener sees its own arc, builds charge from it, and can discharge
  * again -- a cascade that grows with the number of mobs in range.
  *
- * <p>A plain field is correct here because Bukkit events are main-thread. Making it {@code volatile}
- * or an {@code AtomicBoolean} would imply a cross-thread guarantee this class neither needs nor
- * could honour, since check-then-set is not atomic either way.
+ * <p>A plain field is correct here because Bukkit events are main-thread, and that is the whole of
+ * the reason. Note that {@code compareAndSet} on an {@code AtomicBoolean} <em>would</em> now be a
+ * real guarantee, since {@link #runGuarded(Runnable)} performs the check and the set inside one
+ * method -- so if this ever needs to hold off the main thread (Folia's regionised threading, an
+ * async damage source), the fix is that one-line swap, not coarse synchronisation. It is a plain
+ * field today because nothing needs more, not because more is unachievable.
  *
  * <h2>Why the latch is not exposed directly</h2>
  *
- * <p>{@link #runGuarded(Runnable)} is the only way in, so the release cannot be forgotten. An
- * {@code enter()}/{@code exit()} pair would put a {@code try}/{@code finally} on every caller, and a
- * caller that omits it leaves the latch shut for the rest of the server's uptime -- the sword simply
- * stops working, with nothing in the log pointing at the cause. Java cannot enforce that pairing at
- * compile time, so the discipline lives here instead, where a test can hold it.
+ * <p>{@link #runGuarded(Runnable)} is the only way to <em>hold</em> the latch, so the release cannot
+ * be forgotten. An {@code enter()}/{@code exit()} pair would put a {@code try}/{@code finally} on
+ * every caller, and a caller that omits it leaves the latch shut for the rest of the server's uptime
+ * -- the sword simply stops working, with nothing in the log pointing at the cause. Java cannot
+ * enforce that pairing at compile time, so the discipline lives here instead, where a test can hold
+ * it.
  */
 public final class ReentrancyGuard {
 
@@ -65,8 +69,14 @@ public final class ReentrancyGuard {
     /**
      * Whether the latch is currently held.
      *
-     * <p>The combat listener reads this to drop an event outright before doing any other work, which
-     * is cheaper than entering the guard only to be refused.
+     * <p><strong>The combat listener's early-out on this is required for correctness, not a
+     * micro-optimisation -- do not remove it.</strong> The guard wraps only the arc's damage-application
+     * loop, not the whole event handler. An arc-generated {@code EntityDamageByEntityEvent} therefore
+     * reaches the handler like any other, and without this early-out it would run the handler's full
+     * body first: charge would be incremented from the plugin's own arc damage and discharge feedback
+     * would fire, with {@link #runGuarded(Runnable)} refusing only afterwards, once the counter had
+     * already been corrupted. That is the charge inflation and cascade this class exists to prevent,
+     * and because the refusal is returned rather than thrown, nothing would appear in the log.
      */
     public boolean isInside() {
         return inside;

@@ -33,9 +33,11 @@ final class ReentrancyGuardTest {
     @Test
     void aReentrantCallIsRefusedAndItsBodyNeverRuns() {
         ReentrancyGuard guard = new ReentrancyGuard();
+        AtomicInteger outerRuns = new AtomicInteger();
         AtomicInteger innerRuns = new AtomicInteger();
 
         assertTrue(guard.runGuarded(() -> {
+            outerRuns.incrementAndGet();
             assertFalse(
                     guard.runGuarded(innerRuns::incrementAndGet),
                     "re-entry must be refused, or an arc can arc from itself");
@@ -45,6 +47,9 @@ final class ReentrancyGuardTest {
                             + "arc-generated event look like a fresh sword hit");
         }));
 
+        // Without this the test would pass vacuously against a guard that skipped the body entirely
+        // and returned true, since both assertions above live inside that body.
+        assertEquals(1, outerRuns.get(), "the outer body must actually have run");
         assertEquals(0, innerRuns.get(), "the refused body must not have run");
     }
 
@@ -81,10 +86,16 @@ final class ReentrancyGuardTest {
     @Test
     void isInsideIsHeldOnlyForTheDurationOfTheBody() {
         ReentrancyGuard guard = new ReentrancyGuard();
+        AtomicInteger runs = new AtomicInteger();
         assertFalse(guard.isInside());
 
-        guard.runGuarded(() -> assertTrue(guard.isInside(), "the latch is held while the body runs"));
+        assertTrue(guard.runGuarded(() -> {
+            runs.incrementAndGet();
+            assertTrue(guard.isInside(), "the latch is held while the body runs");
+        }));
 
+        // As above: the inner assertion is only meaningful if the body actually ran.
+        assertEquals(1, runs.get(), "the body must actually have run");
         assertFalse(guard.isInside());
     }
 

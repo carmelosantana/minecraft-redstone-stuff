@@ -46,6 +46,36 @@ them.
 | Charge storage | In memory, per player, 8s idle decay | No persistence layer, no per-hit item mutation, and it avoids the still-unverified question of whether item PDC survives an anvil or grindstone. Decay stops a player farming charge on a harmless mob and dumping it on a boss. |
 | Arc targets | **Mobs only, never players — not configurable** | Safest for a server with younger players, and it closes a chain-damage grief vector (arcing through a crowd into bystanders). A config-flag variant was offered and **not** chosen; there is deliberately no `hit-players` key, so there is no surface to misconfigure and one less path to test. Adding one later is a small change if it is ever actually wanted. |
 
+> **Amendment, approved 2026-08-17 (supersedes the "Arc targets" row above).** That row, and the
+> wording in §4.2, §7, §8.2 and §10.4, specify that the arc excludes **players only**. The shipped
+> arc spares more than that, and the human approved the widening explicitly during Task 6.
+>
+> As shipped, an entity is never an arc target if it is a `Player`, a `Tameable` that
+> `isTamed()`, an `AbstractVillager`, an `IronGolem`, or an `ArmorStand`. A **wild** animal is still
+> a valid target — only `isTamed()` protects, so a wild wolf takes the arc and a tamed one does not.
+> `AbstractVillager` is the shared supertype of `Villager` and `WanderingTrader`, so both are
+> covered by the one check. `ArmorStand` is on the list because Bukkit models it as a `LivingEntity`,
+> which is what makes it reachable by an arc at all.
+>
+> The reasoning is the row's own. Its stated reason for excluding players is that it is "safest for a
+> server with younger players" — and killing somebody's tamed wolf, or wrecking a trading hall, cuts
+> against that same intent just as directly as hitting the player. The widening follows the decision
+> rather than reversing it. Like the player exclusion it is **not configurable**, and there is
+> deliberately no key for any of it.
+>
+> Two consequences of the Bukkit type hierarchy worth recording, because both are easy to get
+> backwards from the type names alone. `AbstractHorse extends Tameable`, so a tamed horse, donkey,
+> mule, llama or camel is already covered by the `Tameable` check and needs no entry of its own.
+> `Snowman` is a `Golem` but **not** an `IronGolem`, so a player-built snow golem remains a valid
+> arc target; the check names `IronGolem` specifically and not `Golem`.
+>
+> The decision lives in the pure, tested layer. `ArcCandidate.isPlayer` was generalised to
+> `isProtected`, and `ArcTargetSelector` filters on that flag, so the rule "protected candidates are
+> never selected" stays unit-tested while `RedstoneSwordCombatListener` remains the only place that
+> names Bukkit types. Because the flag is one opaque boolean, the selector's tests cannot distinguish
+> "protected because it is a player" from "protected because it is a tamed pet" — the *type list*
+> itself is verified only by inspection and by the play-test item added for it in §10.
+
 Rejected alternatives worth remembering: **powered-by-environment** (stronger when standing on
 powered redstone) is the most thematic idea available and was rejected because its whole effect is a
 stat — invisible on Bedrock and nearly invisible on Java. **Durability-as-charge-meter** would render
@@ -101,6 +131,14 @@ exclude anything beyond `radius`; take the nearest up to `max-targets`.
 The `isPlayer` flag stays on the candidate record rather than being filtered out by the caller, so
 the exclusion is enforced — and tested — in one place where it can be asserted, instead of relying
 on every call site to pre-filter correctly.
+
+> **Amendment, approved 2026-08-17 (supersedes the record shape and the rule above).** The shipped
+> record is `(UUID id, boolean isProtected, double distanceSquared)` — `isPlayer` was generalised to
+> `isProtected` — and the shipped rule is "always exclude **protected** candidates", which is a
+> larger set than players. The technique this section describes is unchanged and is exactly what made
+> the widening cheap: the flag still stays on the record, the filter still lives in one tested place,
+> and the listener is still the only code that names Bukkit types. See the amendment in §3 for the
+> full protected-type list and the approval behind it.
 
 **It deliberately does not take `LivingEntity`.** Bukkit entities need a running server, so the
 selector would be untestable. Adapting real entities into plain records is the listener's job, and
@@ -198,6 +236,29 @@ reflection of the world's.
 `max-targets: 0` is legal and means "charge and discharge feedback, but no arc damage" — a usable
 way to keep the flavour without the combat effect.
 
+> **Amendment, approved 2026-08-17 (supersedes the `hits-to-charge` bound above).** The bullet above
+> says `hits-to-charge` "must be ≥ 1". The shipped bound is **1 to 64 inclusive** — it is the only
+> key in this subtree with a maximum, and the maximum is load-bearing.
+>
+> `ChargeFeedback` renders the action-bar meter as one character per hit. `hits-to-charge:
+> 2000000000` therefore made the *first* sword hit build a two-billion-character action bar and throw
+> `OutOfMemoryError` out of the damage event, on the main thread. `ChargeTracker` caps `level` at
+> `hitsToCharge`, so the heap gives out on hit one; nothing further along ever gets the chance to
+> misbehave.
+>
+> This is not a reversal of the "no upper bounds" policy but that policy's own stated exception: the
+> bounds this spec enforces are the ones where a value can make a downstream collaborator
+> *misbehave*, rather than merely behave absurdly. `radius: 5000` is still accepted as written,
+> because absurd is the operator's visible choice. Over the bound is treated like every other invalid
+> value — a WARNING naming the key, and the shipped default. `ChargeSettings`' own Javadoc asks that
+> this bound not be deleted in the name of consistency; do not.
+>
+> Also worth recording here, because §7 documents the config surface: the charge mechanic is gated on
+> **both** `items.redstone-sword.enabled` and `items.redstone-sword.charge.enabled`, and requires both
+> to be true. The item-level flag already governs the recipe and `/redstonestuff give`, so an operator
+> setting it to `false` reads it as the item's master switch; having the mechanic ignore it left every
+> sword already in a chest charging and arcing after the item was believed switched off.
+
 ## 8. Testing
 
 Unit tests, no server required:
@@ -271,9 +332,33 @@ alongside the v0.1.x items still open there.
 8. Charge resets on death and on relog.
 9. Three consecutive `/redstonestuff reload` calls followed by one swing produce exactly one arc —
    the listener-leak check.
+10. **The protected-type list.** At the shipped defaults (`arc.radius: 5`, `arc.max-targets: 3`,
+    `arc.damage: 4`), and within 5 blocks of the mob being charged on, place: a tamed wolf, a tamed
+    cat, a tamed and saddled horse, a villager, a wandering trader, an iron golem, an armour stand
+    wearing armour, a snow golem, and a **wild** wolf. Charge the sword on the mob and discharge.
+    Expect damage on **the wild wolf and the snow golem only** — a snow golem is a `Golem` but not an
+    `IronGolem`, and only a *tamed* animal is protected — and **zero damage and zero knockback** on
+    the other seven. Then untame the wolf and confirm it *does* take the arc, which is what
+    distinguishes "the `isTamed()` check works" from "wolves are simply excluded".
+11. **The `DamageCause` filter, both halves.** (a) Wear Thorns III armour with the sword in the main
+    hand, stand still, and let mobs hit you 6 or more times without swinging: expect **no action bar,
+    no particles, no arc** — a `THORNS` event names the wearer as damager, so an unfiltered handler
+    would charge and discharge from being hit. (b) With Sweeping Edge, take one swing into 3 or more
+    adjacent mobs: the action bar must advance **exactly one** level, not four — one swing delivers
+    one `ENTITY_ATTACK` plus N `ENTITY_SWEEP_ATTACK` events, and the re-entrancy guard does not cover
+    those because they are vanilla events rather than the plugin's own arc.
 
 Item 5 is the highest-risk item: a re-entrancy bug would not be subtle, but it would only appear
 with several mobs in range, which is exactly the condition a casual test misses.
+
+Item 10 is the item with **no automated coverage at all**, and it is where the human's approved
+decision in §3's amendment actually lives. `ArcTargetSelectorTest` proves that a candidate flagged
+protected is never selected, but the flag is one opaque boolean, so no unit test can see which Bukkit
+types set it; that mapping is verified only by inspection. The risk is asymmetric. An
+*over*-protective mistake fails loudly — players watch the arc do nothing. An *under*-protective one
+fails **silently**, in precisely the direction the decision exists to prevent: inverting `isTamed()`
+to `!isTamed()`, or writing `Villager` where `AbstractVillager` is meant, keeps the whole suite green
+and passes every other item on this list.
 
 ## 11. Known limitations
 

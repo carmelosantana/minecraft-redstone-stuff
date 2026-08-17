@@ -67,6 +67,13 @@ geyser:
 
 items:
   redstone-sword:
+    # Master switch for the Redstone Sword. This governs BOTH acquisition AND the charge mechanic
+    # below. Setting it false unregisters the crafting recipe, makes `/redstonestuff give` refuse,
+    # and stops swords that already exist from charging or arcing -- so it really does switch the
+    # item off, rather than only switching off new copies of it.
+    #
+    # The charge mechanic needs this AND `charge.enabled` below to be true. Use this one to turn the
+    # whole item off; use `charge.enabled` to keep a craftable, cosmetic sword with no power.
     enabled: true
     # Register the crafting recipe (two redstone blocks over a stick).
     recipe: true
@@ -81,6 +88,8 @@ items:
     # Geyser cannot show custom item attributes to Bedrock clients, so they would feel the effect and
     # never see why.
     charge:
+      # Whether the charge mechanic runs. False leaves a craftable, cosmetic sword. Note this is only
+      # half the gate: `items.redstone-sword.enabled` above must also be true.
       enabled: true
 
       # Charge level after which the next hit discharges. With 3, hits 1-3 build and hit 4 arcs.
@@ -90,16 +99,22 @@ items:
       hits-to-charge: 3
 
       # Seconds without a hit before charge resets. Stops a player charging up on a harmless mob and
-      # carrying it into a real fight.
+      # carrying it into a real fight. A whole number of 1 or more; no upper bound.
       idle-reset-seconds: 8
 
+      # The arc NEVER hits players. It also spares tamed pets (a wild animal is still a target),
+      # villagers and wandering traders, iron golems, and armour stands. All of that is deliberate and
+      # NOT configurable -- there is no key for it, by design, so that a server with younger players
+      # cannot end up with the arc killing somebody's wolf or wrecking a trading hall. If you see the
+      # arc "miss" your pet, that is this rule working, not a bug. A snow golem is not an iron golem
+      # and is a valid target.
       arc:
-        # How many nearby mobs one discharge reaches. 0 is legal and means "keep the charge feedback
-        # but deal no arc damage".
+        # How many nearby mobs one discharge reaches. A whole number of 0 or more; no upper bound.
+        # 0 is legal and means "keep the charge feedback but deal no arc damage".
         max-targets: 3
 
-        # Arc reach in blocks.
+        # Arc reach in blocks. Any finite number greater than 0; no upper bound.
         radius: 5.0
 
-        # Damage dealt to each arced mob.
+        # Damage dealt to each arced mob. Any finite number of 0 or more; no upper bound.
         damage: 4.0

@@ -1495,6 +1495,42 @@ client; the play-test confirms them and they are freely substitutable."
 
 **Read before editing:** `RedstoneStuffConfig.java` (note its compact constructor re-derives `packDeliveryEnabled` — do not disturb that), and `RedstoneStuffPlugin.java`'s `registerDeliveryListener()`, which unregisters the previous listener before building a new one. Follow that same pattern, or `/redstonestuff reload` will leak a listener and one swing will produce two arcs.
 
+> **Amendment, approved 2026-08-17 (supersedes the code blocks below).** This task's code is
+> reproduced below as originally planned. Five things shipped differently, each after review, and this
+> plan is read by tooling that extracts task text — so treat the code below as history and the list
+> here as the shape that shipped. Do not reconcile the source back to the blocks below.
+>
+> 1. **`EventPriority.HIGHEST`, not `MONITOR`.** `MONITOR` is the one priority where other plugins may
+>    assume nobody mutates anything, and this handler damages entities. Handler order within a
+>    priority is registration order, so at `MONITOR` a later-registered `MONITOR` observer
+>    (mob-stacking resolvers, damage indicators, kill-attribution) could read entities this arc had
+>    already killed. The accepted cost is that a canceller registered at `HIGHEST` *after*
+>    RedstoneStuff can now lose to us; the listener's Javadoc states both costs in full.
+> 2. **`System.nanoTime() / 1_000_000L`, not `System.currentTimeMillis()`.** `ChargeTracker`'s idle
+>    check reads a negative delta as "not idle", so a backwards wall-clock step (an NTP correction)
+>    would silently continue a charge that should have reset. The tracker only ever uses differences,
+>    so `nanoTime`'s arbitrary origin does not matter.
+> 3. **A `DamageCause.ENTITY_ATTACK` filter, which the blocks below have no equivalent of.** Without
+>    it, `THORNS` (where the damager is the armour *wearer*) let a player in Thorns armour build charge
+>    and arc without ever swinging, and `ENTITY_SWEEP_ATTACK` let one swing into a crowd deliver
+>    `1 + N` charging events and discharge at once. The re-entrancy guard does not cover the sweep
+>    case, because those are vanilla events rather than the plugin's own arc.
+> 4. **`ArcCandidate.isProtected`, not `isPlayer`**, and the listener sets it from
+>    `isProtectedFromArcs(LivingEntity)`: `Player`, a `Tameable` that `isTamed()`, `AbstractVillager`,
+>    `IronGolem`, `ArmorStand`. Human-approved widening of the players-only rule; see the amendment in
+>    §3 of
+>    [`docs/superpowers/specs/2026-08-17-redstone-sword-charge-design.md`](../specs/2026-08-17-redstone-sword-charge-design.md).
+> 5. **`Set<UUID> chosenIds = Set.copyOf(chosen)` and `chosenIds.contains(...)`, not
+>    `chosen.contains(...)`.** The damage loop tests membership once per nearby entity, which
+>    `List#contains` makes O(n·m). `Set.copyOf` and not `Set.of`, because the selector maps ids
+>    straight through without deduplicating and `Set.of` throws on a duplicate.
+>
+> One further change, from the final whole-branch review rather than from this task: `registerCombatListener()`
+> returns without registering when `config.redstoneSwordEnabled()` is false, and nulls the field after
+> unregistering. The charge mechanic therefore requires **both** `items.redstone-sword.enabled` and
+> `items.redstone-sword.charge.enabled`. The unregister-first discipline this task's "Read before
+> editing" note insists on is unchanged and still load-bearing.
+
 - [ ] **Step 1: Write the failing test**
 
 Append to `src/test/java/org/xpfarm/redstonestuff/config/ConfigValidationTest.java`, inside the class:

@@ -1,0 +1,53 @@
+/*
+ * RedstoneStuff - custom redstone-themed items with matching textures on Java and Bedrock.
+ * Copyright (C) 2026 Carmelo Santana
+ *
+ * This program is free software: you can redistribute it and/or modify it under the
+ * terms of the GNU Affero General Public License as published by the Free Software
+ * Foundation, either version 3 of the License, or (at your option) any later version.
+ * See the LICENSE file at the project root for the full license text.
+ */
+package org.xpfarm.redstonestuff.charge;
+
+import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * Chooses which nearby entities a discharge arcs to.
+ *
+ * <p>Pure: plain records in, ids out, no Bukkit types and no server. Adapting real entities into
+ * {@link ArcCandidate}s is the listener's job, which keeps the rules here testable.
+ */
+public final class ArcTargetSelector {
+
+    private ArcTargetSelector() {
+    }
+
+    /**
+     * @param candidates every entity near the arc's origin, players included -- they are excluded
+     *     here rather than by the caller
+     * @param primaryVictim the entity the swing itself already damaged; never arced to
+     * @param maxTargets how many to arc to at most; {@code 0} is legal and means no arc damage
+     * @param radius maximum distance to arc; a candidate exactly on the radius is included
+     * @return the chosen ids, nearest first, never containing a player or the primary victim
+     */
+    public static List<UUID> select(
+            List<ArcCandidate> candidates, UUID primaryVictim, int maxTargets, double radius) {
+        Objects.requireNonNull(candidates, "candidates");
+        if (maxTargets <= 0) {
+            return List.of();
+        }
+
+        double radiusSquared = radius * radius;
+        return candidates.stream()
+                .filter(candidate -> !candidate.isPlayer())
+                .filter(candidate -> !candidate.id().equals(primaryVictim))
+                .filter(candidate -> candidate.distanceSquared() <= radiusSquared)
+                .sorted(Comparator.comparingDouble(ArcCandidate::distanceSquared))
+                .limit(maxTargets)
+                .map(ArcCandidate::id)
+                .toList();
+    }
+}

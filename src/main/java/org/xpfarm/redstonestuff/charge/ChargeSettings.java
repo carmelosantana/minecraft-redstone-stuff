@@ -26,14 +26,14 @@ import org.bukkit.configuration.ConfigurationSection;
  *
  * <ul>
  *   <li><b>Wrong-typed values are not distinguished from absent ones.</b> {@link
- *       ConfigurationSection#getDouble(String, double)} and its {@code getBoolean} sibling return
- *       the supplied default for any value that is not of the requested type, and the int keys
- *       (which read the raw object, see {@link #wholeNumberAtLeast}) match that behaviour
- *       deliberately, so {@code hits-to-charge: banana} silently becomes {@code 3} with no WARNING.
- *       Only values that arrive as <em>numbers</em> and fail a range or well-formedness check are
- *       reported. Reporting the type mistake as well would mean re-implementing Bukkit's coercion
- *       to decide which strings are "meant" to be numbers, which buys one extra log line at the
- *       cost of owning that coercion forever.
+ *       ConfigurationSection#getBoolean(String, boolean)} returns the supplied default for any value
+ *       that is not a boolean, and the five numeric keys (which read the raw object, see {@link
+ *       #wholeNumberAtLeast} and {@link #realNumberGreaterThan}) match that behaviour deliberately,
+ *       so {@code hits-to-charge: banana} silently becomes {@code 3} with no WARNING. Only values
+ *       that arrive as <em>numbers</em> and fail a range or well-formedness check are reported.
+ *       Reporting the type mistake as well would mean re-implementing Bukkit's coercion to decide
+ *       which strings are "meant" to be numbers, which buys one extra log line at the cost of owning
+ *       that coercion forever.
  *   <li><b>{@code charge.enabled} is the one key whose silent default is the <em>opposite</em> of
  *       the operator's intent.</b> Everywhere else a wrong-typed value degrades to a harmless
  *       shipped default, but {@code getBoolean} cannot tell a wrong type from an absent key, so
@@ -50,10 +50,11 @@ import org.bukkit.configuration.ConfigurationSection;
  *       collaborator misbehave rather than merely behave absurdly -- most importantly {@code
  *       arc.radius}, which {@code ArcTargetSelector} squares before comparing and therefore cannot
  *       tell apart from its negative twin. A <em>non-finite</em> value is a different question and
- *       <b>is</b> refused (see {@link #greaterThan} and {@link #atLeast}): {@code radius: .inf} is
- *       not a big number an operator chose, it is a value with no magnitude at all, and it makes
- *       {@code ArcTargetSelector}'s distance filter match every candidate while handing the world
- *       query that gathers candidates an infinite box. Well-formedness, not policy.
+ *       <b>is</b> refused (see {@link #realNumberGreaterThan} and {@link #realNumberAtLeast}):
+ *       {@code radius: .inf} is not a big number an operator chose, it is a value with no magnitude
+ *       at all, and it makes {@code ArcTargetSelector}'s distance filter match every candidate while
+ *       handing the world query that gathers candidates an infinite box. Well-formedness, not
+ *       policy.
  * </ul>
  *
  * <p>There is deliberately <b>no key controlling whether players can be arc targets</b>. Players
@@ -124,15 +125,13 @@ public record ChargeSettings(
                 root, BASE + "arc.max-targets", 0, DEFAULTS.maxTargets(),
                 " (0 means feedback with no arc damage)", logger);
 
-        double radius = greaterThan(
-                root.getDouble(BASE + "arc.radius", DEFAULTS.radius()),
-                0.0, DEFAULTS.radius(), BASE + "arc.radius", "a finite number greater than 0",
-                logger);
+        double radius = realNumberGreaterThan(
+                root, BASE + "arc.radius", 0.0, DEFAULTS.radius(),
+                "a finite number greater than 0", logger);
 
-        double arcDamage = atLeast(
-                root.getDouble(BASE + "arc.damage", DEFAULTS.arcDamage()),
-                0.0, DEFAULTS.arcDamage(), BASE + "arc.damage", "a finite number of 0 or more",
-                logger);
+        double arcDamage = realNumberAtLeast(
+                root, BASE + "arc.damage", 0.0, DEFAULTS.arcDamage(),
+                "a finite number of 0 or more", logger);
 
         return new ChargeSettings(
                 enabled, hitsToCharge, idleSeconds * 1000L, maxTargets, radius, arcDamage);
@@ -157,19 +156,12 @@ public record ChargeSettings(
      * fallback: the fallback is at least a number the operator can find in the shipped
      * {@code config.yml}.
      *
-     * <p>Reading the raw object cannot throw for any input. A missing key, and a key nested under a
-     * scalar such as {@code charge: false}, both resolve to {@code null} -- {@link
-     * ConfigurationSection#get(String)} walks a dotted path with
-     * {@code getConfigurationSection}, which returns {@code null} rather than throwing for a
-     * non-section -- and anything that is not a {@code Number} (a string, a list, a map) never
-     * reaches the message formatting.
-     *
      * @param note appended to the requirement in the WARNING; {@code ""} for no note
      */
     private static int wholeNumberAtLeast(
             ConfigurationSection root, String key, int minimum, int fallback, String note,
             Logger logger) {
-        Object raw = root.get(key);
+        Object raw = raw(root, key);
         if (raw == null) {
             return fallback; // absent, or nested under a scalar: the default, silently
         }
@@ -193,9 +185,26 @@ public record ChargeSettings(
     }
 
     /**
-     * Exclusive lower bound, also rejecting non-finite values.
+     * Reads a double key with an exclusive lower bound, also rejecting non-finite values, and
+     * reporting the value the operator actually wrote.
      *
-     * <p>Both halves of the condition are load-bearing and neither is a tidier way of writing the
+     * <p>Like {@link #wholeNumberAtLeast} this reads the raw object rather than calling {@link
+     * ConfigurationSection#getDouble(String, double)}, for the same reason: {@code getDouble}
+     * funnels every {@code Number} through {@code doubleValue()}, so an integer literal too large
+     * for a {@code double} -- YAML resolves a 400-digit literal to a {@link java.math.BigInteger} --
+     * arrives as {@code Infinity}, and the WARNING then names a value the operator's file does not
+     * contain. Reading the raw object quotes their digits back to them. Behaviour is otherwise
+     * identical: {@code getDouble} also returns the default for any non-{@code Number}, which is the
+     * documented wrong-type policy.
+     *
+     * <p>This does <b>not</b> fix every misleading message, and the limit is worth stating rather
+     * than implying: a <em>float</em> literal that overflows, {@code radius: 1.0e+400}, is resolved
+     * by SnakeYAML itself into {@code Double.POSITIVE_INFINITY} before Bukkit ever sees it, so the
+     * raw object <em>is</em> {@code Infinity} and there is no operator text left to quote. Same for
+     * {@code .nan}, whose raw object prints {@code NaN}. Recovering those would mean holding the
+     * original scalar text, which Bukkit does not keep.
+     *
+     * <p>Both halves of the bound check are load-bearing and neither is a tidier way of writing the
      * other. {@link Double#isFinite} rejects the two infinities, which no comparison against a
      * bound can catch -- {@code Infinity > 0} is simply true, and an infinite {@code arc.radius}
      * would reach {@code ArcTargetSelector}, whose distance filter would then match every candidate.
@@ -205,25 +214,72 @@ public record ChargeSettings(
      * that form is correct <em>independently</em> of the {@code isFinite} guard; "simplifying" it to
      * {@code value <= bound} would look safe only for as long as the guard in front of it survives.
      */
-    private static double greaterThan(
-            double value, double bound, double fallback, String key, String requirement,
-            Logger logger) {
+    private static double realNumberGreaterThan(
+            ConfigurationSection root, String key, double bound, double fallback,
+            String requirement, Logger logger) {
+        Object raw = raw(root, key);
+        if (!(raw instanceof Number number)) {
+            return fallback; // absent, nested under a scalar, or wrong-typed: silently the default
+        }
+
+        double value = number.doubleValue();
         if (!Double.isFinite(value) || !(value > bound)) {
-            warn(key, value, requirement, fallback, logger);
+            warn(key, raw, requirement, fallback, logger);
             return fallback;
         }
         return value;
     }
 
-    /** Inclusive lower bound. Same two-part condition and same reasoning as {@link #greaterThan}. */
-    private static double atLeast(
-            double value, double bound, double fallback, String key, String requirement,
-            Logger logger) {
+    /**
+     * Inclusive lower bound. Same raw read, same two-part condition and same reasoning as
+     * {@link #realNumberGreaterThan}.
+     */
+    private static double realNumberAtLeast(
+            ConfigurationSection root, String key, double bound, double fallback,
+            String requirement, Logger logger) {
+        Object raw = raw(root, key);
+        if (!(raw instanceof Number number)) {
+            return fallback;
+        }
+
+        double value = number.doubleValue();
         if (!Double.isFinite(value) || !(value >= bound)) {
-            warn(key, value, requirement, fallback, logger);
+            warn(key, raw, requirement, fallback, logger);
             return fallback;
         }
         return value;
+    }
+
+    /**
+     * Reads the raw object at a key, deliberately through the <em>two</em>-argument {@link
+     * ConfigurationSection#get(String, Object)}.
+     *
+     * <p>The one-argument {@code get(String)} is not an equivalent shorthand: it is defined as
+     * {@code get(path, getDefault(path))}, and {@code getDefault} resolves an absent path through
+     * the root {@link org.bukkit.configuration.Configuration}'s <em>defaults</em>. At runtime that
+     * defaults Configuration is the JAR's bundled {@code config.yml}, because {@code
+     * JavaPlugin.reloadConfig()} calls {@code setDefaults(loadConfiguration(getResource(
+     * "config.yml")))}. So {@code get(key)} would take the absent-key value from the shipped YAML
+     * while {@code getBoolean(path, def)} -- which passes the supplied default -- takes it from
+     * {@link #DEFAULTS}: two sources of truth for one set of defaults.
+     *
+     * <p>That split is not hypothetical. {@code saveDefaultConfig()} writes the file only when it is
+     * absent, so an operator upgrading from a version that predates a key keeps a {@code config.yml}
+     * without it -- the common case -- and a maintainer who edited the shipped YAML without touching
+     * {@link #DEFAULTS} would have some keys follow the YAML and the rest follow the constants, with
+     * {@code from(emptyConfig, log)} quietly no longer equalling {@link #defaults()}. Passing {@code
+     * null} as the default skips {@code getDefault} entirely and keeps {@link #DEFAULTS} the single
+     * source. {@code ChargeSettingsTest} pins this with a config that actually has defaults set.
+     *
+     * <p>Reading the raw object cannot throw for any input. A missing key, and a key nested under a
+     * scalar such as {@code charge: false}, both resolve to {@code null} -- the dotted path is
+     * walked with {@code getConfigurationSection}, which returns {@code null} rather than throwing
+     * for a non-section -- and anything that is not a {@code Number} (a string, a list, or the {@code
+     * MemorySection} that a mapping written where a scalar was expected produces) never reaches the
+     * message formatting.
+     */
+    private static Object raw(ConfigurationSection root, String key) {
+        return root.get(key, null);
     }
 
     private static void warn(

@@ -32,9 +32,12 @@ public final class ArcTargetSelector {
      *     {@code null}, which means no candidate is excluded on this ground
      * @param maxTargets how many to arc to at most; {@code 0} is legal and means no arc damage
      * @param radius maximum distance to arc; a candidate exactly on the radius is included. Must be
-     *     non-negative -- the caller owns that, because this is a per-swing event path where a
-     *     throwing guard would turn a config typo into an exception storm (the config layer rejects
-     *     {@code radius <= 0} and falls back to the default instead). The comparison is against
+     *     finite and non-negative -- the caller owns that, because this is a per-swing event path
+     *     where a throwing guard would turn a config typo into an exception storm (the config layer
+     *     rejects a {@code radius} that is not a finite number greater than 0 -- so {@code 0},
+     *     negatives, {@code .nan} and the infinities all fall back to the default instead). An
+     *     infinite radius is excluded there rather than here because it would make the filter below
+     *     match every candidate. The comparison is against
      *     {@code radius * radius}, so the sign is not distinguished: a negative radius silently
      *     behaves as its positive magnitude
      * @return the chosen ids, nearest first, never containing a player or the primary victim

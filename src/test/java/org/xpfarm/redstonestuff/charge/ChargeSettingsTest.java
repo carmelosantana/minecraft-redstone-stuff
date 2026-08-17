@@ -20,6 +20,7 @@ import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -283,12 +284,19 @@ final class ChargeSettingsTest {
      * those are programming errors in the plugin's own wiring, not operator mistakes, so they fail
      * loudly rather than degrading.
      *
-     * <p>The messages are asserted, not just the type. They are not JDK or Bukkit text: they are the
-     * literals passed to {@code requireNonNull(root, "root")} and {@code requireNonNull(logger,
-     * "logger")}, so asserting them is what makes this test non-vacuous. Delete either guard and the
-     * assertion fails -- a null {@code root} then produces the JVM's helpful-NPE text, which names
-     * the Bukkit method being invoked and not {@code "root"}, and a null {@code logger} does not
-     * throw at all for a config with nothing to warn about.
+     * <p>The messages are asserted <b>exactly</b>, and the exactness is the whole point. An earlier
+     * version asserted only {@code contains("root")} on the reasoning that removing the guard would
+     * leave the JVM's helpful-NPE text, which "names the Bukkit method rather than {@code root}".
+     * That reasoning was wrong, and was disproved by removing the guard and reading the message: this
+     * project compiles with debug info (maven-compiler-plugin's default, no {@code <debug>}
+     * override), so the JVM reads the parameter name out of the LocalVariableTable and produces
+     * {@code Cannot invoke "...ConfigurationSection.getBoolean(String, boolean)" because "root" is
+     * null} -- which <em>does</em> contain {@code "root"}. The loose assertion therefore passed with
+     * the guard deleted and pinned nothing. {@link org.junit.jupiter.api.Assertions#assertEquals} on
+     * the bare literal does kill that mutant, because the guard's message is precisely {@code "root"}
+     * while the helpful-NPE text is a sentence. (A null {@code logger} still needs its guard for a
+     * second reason: without one, a config with nothing to warn about never touches the logger and
+     * nothing throws at all.)
      */
     @Test
     void nullArgumentsThrowNullPointerException() {
@@ -297,13 +305,57 @@ final class ChargeSettingsTest {
 
         NullPointerException nullRoot =
                 assertThrows(NullPointerException.class, () -> ChargeSettings.from(null, log[0]));
-        assertTrue(String.valueOf(nullRoot.getMessage()).contains("root"),
-                "expected the guard's own message, got: " + nullRoot.getMessage());
+        assertEquals("root", nullRoot.getMessage(),
+                "expected the guard's own message, not the JVM's helpful-NPE sentence");
 
         NullPointerException nullLogger = assertThrows(
                 NullPointerException.class, () -> ChargeSettings.from(section("{}"), null));
-        assertTrue(String.valueOf(nullLogger.getMessage()).contains("logger"),
-                "expected the guard's own message, got: " + nullLogger.getMessage());
+        assertEquals("logger", nullLogger.getMessage(),
+                "expected the guard's own message, not the JVM's helpful-NPE sentence");
+    }
+
+    /**
+     * Every other test here builds a bare {@link YamlConfiguration} with no defaults, which for the
+     * numeric keys does not model production at all -- and that blind spot hid a real defect.
+     *
+     * <p>{@code JavaPlugin.reloadConfig()} calls {@code setDefaults(loadConfiguration(getResource(
+     * "config.yml")))}, so the config handed to {@code ChargeSettings.from} has the JAR's bundled
+     * YAML as its defaults {@code Configuration}. The one-argument {@code MemorySection.get(String)}
+     * resolves an absent path through that Configuration, while {@code getBoolean(path, def)} uses
+     * the passed default -- so reading raw values with {@code get(key)} silently made the bundled
+     * YAML a second source of truth for some keys and {@code ChargeSettings.DEFAULTS} the source for
+     * the rest. This mirrors {@code reloadConfig()} with deliberately <em>different</em> charge
+     * values in the defaults and pins that an operator config predating every charge key -- the
+     * ordinary upgrade case, since {@code saveDefaultConfig()} only writes the file when it is absent
+     * -- still yields exactly {@link ChargeSettings#defaults()}.
+     */
+    @Test
+    void absentKeysTakeDefaultsFromTheRecordNotFromTheBundledConfig() {
+        Logger[] log = new Logger[1];
+        RecordingHandler handler = newLogger(log);
+
+        YamlConfiguration operatorConfig = YamlConfiguration.loadConfiguration(new StringReader("""
+                items:
+                  redstone-sword:
+                    enabled: true
+                """));
+        // Every charge key present, every value different from the record's default.
+        operatorConfig.setDefaults(YamlConfiguration.loadConfiguration(new StringReader("""
+                items:
+                  redstone-sword:
+                    charge:
+                      enabled: false
+                      hits-to-charge: 99
+                      idle-reset-seconds: 99
+                      arc:
+                        max-targets: 99
+                        radius: 99.0
+                        damage: 99.0
+                """)));
+
+        assertEquals(ChargeSettings.defaults(), ChargeSettings.from(operatorConfig, log[0]),
+                "absent keys must come from ChargeSettings.DEFAULTS, not from the bundled config.yml");
+        assertTrue(handler.level(Level.WARNING).isEmpty(), "absent keys are not a misconfiguration");
     }
 
     /**
@@ -392,35 +444,91 @@ final class ChargeSettingsTest {
      */
     @Test
     void aWarningQuotesTheOperatorsValueNotBukkitsCoercedOne() {
-        assertWarningQuotes("9000000000000000000", "-494665728");
-        assertWarningQuotes("0.5", "is 0 ");
+        assertIntWarningQuotes("9000000000000000000", "-494665728");
+        assertIntWarningQuotes("0.5", "0");
     }
 
-    private static void assertWarningQuotes(String written, String coerced) {
+    /**
+     * The double keys had the same defect one pass longer: reading them through {@code
+     * getDouble(path, def)} funnels the value through {@code doubleValue()}, and an integer literal
+     * too large for a {@code double} -- YAML resolves this one to a {@code BigInteger} -- arrives as
+     * {@code Infinity}. The WARNING then names a value that appears nowhere in the operator's file.
+     *
+     * <p>Note the limit of the fix, which is why this test uses an <em>integer</em> literal: {@code
+     * radius: 1.0e+400} is resolved to {@code Double.POSITIVE_INFINITY} by SnakeYAML itself, so by
+     * the time any Bukkit accessor is involved there is no operator text left to recover, and the
+     * message says {@code Infinity} however the value is read. Only the raw-object read can be
+     * pinned, and only this shape distinguishes it from the coercing one.
+     */
+    @Test
+    void aWarningQuotesTheOperatorsValueForTheDoubleKeysToo() {
+        String tooBigForADouble = "1" + "0".repeat(400);
+        assertDoubleWarningQuotes("arc.radius", "radius", tooBigForADouble, "Infinity");
+        assertDoubleWarningQuotes("arc.damage", "damage", "-" + tooBigForADouble, "-Infinity");
+    }
+
+    private static void assertIntWarningQuotes(String written, String coerced) {
+        String message = soleWarningFor("idle-reset-seconds: " + written, settings ->
+                assertEquals(ChargeSettings.defaults().idleResetMillis(), settings.idleResetMillis(),
+                        written));
+        assertQuotesValue(message, written, coerced);
+    }
+
+    private static void assertDoubleWarningQuotes(
+            String key, String leaf, String written, String coerced) {
+        String message = soleWarningFor("arc:\n        " + leaf + ": " + written, settings ->
+                assertEquals(ChargeSettings.defaults(), settings, written));
+        assertTrue(message.contains(key), message);
+        assertQuotesValue(message, written, coerced);
+    }
+
+    /**
+     * Pins which value the WARNING quotes by matching the whole {@code "is <value> but must be"}
+     * clause rather than searching for the value anywhere in the message.
+     *
+     * <p>Matching the clause is what makes this unambiguous. {@code contains(written)} alone would
+     * also pass for a message quoting a coerced value that happens to contain the written one, and
+     * {@code !contains(coerced)} alone cannot separate {@code is 0.5 but} from {@code is 0 but} at
+     * all without leaning on a trailing space -- which the earlier version of this helper did, via
+     * the easily-missed {@code "is 0 "} literal. Anchoring both ends of the clause needs no such
+     * trick.
+     */
+    private static void assertQuotesValue(String message, String written, String coerced) {
+        assertTrue(message.contains("is " + written + " but must be"),
+                "should quote what was written: " + message);
+        assertFalse(message.contains("is " + coerced + " but must be"),
+                "should not quote the coerced value: " + message);
+    }
+
+    /**
+     * Runs {@code from} over one fragment spliced under {@code charge:} at its six-space indent, and
+     * returns the sole WARNING it produced.
+     */
+    private static String soleWarningFor(
+            String fragment, Consumer<ChargeSettings> alsoAssert) {
         Logger[] log = new Logger[1];
         RecordingHandler handler = newLogger(log);
 
-        ChargeSettings settings = ChargeSettings.from(section("""
-                items:
-                  redstone-sword:
-                    charge:
-                      idle-reset-seconds: %s
-                """.formatted(written)), log[0]);
+        ChargeSettings settings = ChargeSettings.from(
+                section("items:\n  redstone-sword:\n    charge:\n      " + fragment + "\n"), log[0]);
 
-        assertEquals(ChargeSettings.defaults().idleResetMillis(), settings.idleResetMillis(),
-                written);
-        assertEquals(1, handler.level(Level.WARNING).size(), written);
-        String message = handler.level(Level.WARNING).get(0).getMessage();
-        assertTrue(message.contains(written), "should quote what was written: " + message);
-        assertFalse(message.contains(coerced), "should not quote the coerced value: " + message);
+        alsoAssert.accept(settings);
+        assertEquals(1, handler.level(Level.WARNING).size(), fragment);
+        return handler.level(Level.WARNING).get(0).getMessage();
     }
 
     /**
      * The whole point of this class: config validation must never throw and never prevent the plugin
      * enabling, whatever an operator types. Each of these is a distinct failure shape -- a scalar
-     * where a section is expected, a list where a scalar is expected, a non-numeric string, the
-     * non-finite float literals, and integers outside {@code int} range -- and every one of them
-     * must come back as a usable settings object.
+     * where a section is expected, a list where a scalar is expected, a <em>mapping</em> where a
+     * scalar is expected, a non-numeric string, the non-finite float literals, and integers outside
+     * {@code int} range -- and every one of them must come back as a usable settings object.
+     *
+     * <p>The mapping shapes matter most of the six now that all five numeric keys read the raw
+     * object: a nested mapping is the one input whose value arrives as a {@code MemorySection}, the
+     * single case where loosening the {@code instanceof Number} gate would push a non-trivial {@code
+     * toString} -- {@code MemorySection[path='...', root='YamlConfiguration']} -- into a WARNING
+     * aimed at an operator.
      */
     @Test
     void noHostileValueEverThrows() {
@@ -431,12 +539,19 @@ final class ChargeSettingsTest {
                 "items:\n  redstone-sword:\n    charge:\n      arc: false\n",
                 "items:\n  redstone-sword:\n    charge:\n      hits-to-charge: [1, 2]\n",
                 "items:\n  redstone-sword:\n    charge:\n      arc:\n        radius: [1, 2]\n",
+                "items:\n  redstone-sword:\n    charge:\n      hits-to-charge:\n        nested: 1\n",
+                "items:\n  redstone-sword:\n    charge:\n      arc:\n        radius:\n          nested: 1\n",
+                "items:\n  redstone-sword:\n    charge:\n      hits-to-charge: {}\n",
+                "items:\n  redstone-sword:\n    charge:\n      enabled:\n        nested: true\n",
                 "items:\n  redstone-sword:\n    charge:\n      hits-to-charge: banana\n",
                 "items:\n  redstone-sword:\n    charge:\n      arc:\n        damage: banana\n",
                 "items:\n  redstone-sword:\n    charge:\n      idle-reset-seconds: .nan\n",
                 "items:\n  redstone-sword:\n    charge:\n      idle-reset-seconds: .inf\n",
                 "items:\n  redstone-sword:\n    charge:\n      arc:\n        radius: .nan\n",
                 "items:\n  redstone-sword:\n    charge:\n      arc:\n        radius: .inf\n",
+                "items:\n  redstone-sword:\n    charge:\n      arc:\n        radius: -.inf\n",
+                "items:\n  redstone-sword:\n    charge:\n      arc:\n        damage: 1.0e+400\n",
+                "items:\n  redstone-sword:\n    charge:\n      idle-reset-seconds: -.inf\n",
                 "items:\n  redstone-sword:\n    charge:\n      hits-to-charge: 9000000000000000000\n",
                 "items:\n  redstone-sword:\n    charge:\n      arc:\n        max-targets: -9000000000000000000\n",
                 "items:\n  redstone-sword:\n    charge:\n      enabled: fasle\n",
@@ -444,10 +559,15 @@ final class ChargeSettingsTest {
 
         for (String yaml : hostile) {
             Logger[] log = new Logger[1];
-            newLogger(log);
+            RecordingHandler handler = newLogger(log);
             ChargeSettings settings =
                     assertDoesNotThrow(() -> ChargeSettings.from(section(yaml), log[0]), yaml);
             assertNotNull(settings, yaml);
+            for (LogRecord record : handler.level(Level.WARNING)) {
+                assertFalse(record.getMessage().contains("MemorySection"),
+                        "a Bukkit internal toString must never reach an operator: "
+                                + record.getMessage());
+            }
         }
     }
 }

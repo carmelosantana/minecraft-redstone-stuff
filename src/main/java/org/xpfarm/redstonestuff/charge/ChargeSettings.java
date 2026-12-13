@@ -44,11 +44,12 @@ import org.bukkit.configuration.ConfigurationSection;
  *       left that way for consistency with every other boolean key in {@code RedstoneStuffConfig},
  *       which has the same property; changing it here alone would make one key in the file behave
  *       unlike its neighbours.
- *   <li><b>There is no upper bound on any <em>finite</em> value, with one stated exception --
- *       {@code hits-to-charge}, described after this list. Do not "restore consistency" by deleting
- *       that bound; it is there to stop an {@link OutOfMemoryError} on the main thread.</b>
- *       {@code radius: 5000} or {@code damage: 1e9} is accepted as written: absurd is the
- *       operator's visible choice, not a malfunction. Otherwise only the lower bounds are enforced,
+ *   <li><b>There is no upper bound on any <em>finite</em> value, with three stated exceptions --
+ *       {@code hits-to-charge}, {@code arc.radius} and {@code arc.max-targets}, described after
+ *       this list. Do not "restore consistency" by deleting those bounds; the first stops an
+ *       {@link OutOfMemoryError} on the main thread, the other two bound main-thread CPU.</b>
+ *       {@code damage: 1e9} is accepted as written: absurd is the operator's visible choice, not a
+ *       malfunction. Otherwise only the lower bounds are enforced,
  *       because only they can make a downstream collaborator misbehave rather than merely behave
  *       absurdly -- most importantly {@code
  *       arc.radius}, which {@code ArcTargetSelector} squares before comparing and therefore cannot
@@ -76,6 +77,15 @@ import org.bukkit.configuration.ConfigurationSection;
  * the feedback cannot render no matter what the rest of the mechanic does. Over the bound is treated
  * like every other invalid value -- a WARNING naming the key, and the shipped default.
  *
+ * <p><b>{@code arc.radius} (at most {@value #MAX_RADIUS}) and {@code arc.max-targets} (at most
+ * {@value #MAX_ARC_TARGETS}) are bounded for CPU, not taste.</b> Every discharge runs a world query
+ * over a cube of side {@code 2 * radius}, whose cost grows with the cube's volume and the entities in
+ * it, and damages up to {@code max-targets} entities, each of which fires a nested damage event
+ * through every plugin's listeners on the main thread. Unbounded, {@code radius: 5000} turns one
+ * sword hit into a scan of every loaded entity, and a large target cap into thousands of damage
+ * events in one tick. Over a bound is treated like every other invalid value: a WARNING naming the
+ * key, and the shipped default.
+ *
  * <p>There is deliberately <b>no key controlling whether players can be arc targets</b>. Players
  * are never valid arc targets and that is not configurable.
  *
@@ -84,8 +94,9 @@ import org.bukkit.configuration.ConfigurationSection;
  *     {@value #MAX_HITS_TO_CHARGE}, the only key with an upper bound
  * @param idleResetMillis inactivity before charge resets, stored in millis to match
  *     {@link ChargeTracker}'s parameter and avoid a unit conversion at the call site
- * @param maxTargets arc target cap; {@code 0} legally means feedback without arc damage
- * @param radius arc reach in blocks
+ * @param maxTargets arc target cap, 0 to {@value #MAX_ARC_TARGETS}; {@code 0} legally means
+ *     feedback without arc damage
+ * @param radius arc reach in blocks, greater than 0 and at most {@value #MAX_RADIUS}
  * @param arcDamage damage applied to each arced target
  */
 public record ChargeSettings(
@@ -114,6 +125,12 @@ public record ChargeSettings(
      * thread.
      */
     private static final int MAX_HITS_TO_CHARGE = 64;
+
+    /** Upper bound on {@code arc.radius}, in blocks; bounds the per-discharge world query. */
+    static final double MAX_RADIUS = 16.0;
+
+    /** Upper bound on {@code arc.max-targets}; bounds nested damage events per discharge. */
+    static final int MAX_ARC_TARGETS = 16;
 
     private static final ChargeSettings DEFAULTS =
             new ChargeSettings(true, 3, DEFAULT_IDLE_SECONDS * 1000L, 3, 5.0, 4.0);
@@ -150,13 +167,13 @@ public record ChargeSettings(
         int idleSeconds = wholeNumberAtLeast(
                 root, BASE + "idle-reset-seconds", 1, DEFAULT_IDLE_SECONDS, "", logger);
 
-        int maxTargets = wholeNumberAtLeast(
-                root, BASE + "arc.max-targets", 0, DEFAULTS.maxTargets(),
+        int maxTargets = wholeNumberInRange(
+                root, BASE + "arc.max-targets", 0, MAX_ARC_TARGETS, DEFAULTS.maxTargets(),
                 " (0 means feedback with no arc damage)", logger);
 
         double radius = realNumberGreaterThan(
-                root, BASE + "arc.radius", 0.0, DEFAULTS.radius(),
-                "a finite number greater than 0", logger);
+                root, BASE + "arc.radius", 0.0, MAX_RADIUS, DEFAULTS.radius(),
+                "a finite number greater than 0 and at most " + MAX_RADIUS, logger);
 
         double arcDamage = realNumberAtLeast(
                 root, BASE + "arc.damage", 0.0, DEFAULTS.arcDamage(),
@@ -259,7 +276,7 @@ public record ChargeSettings(
      * {@code value <= bound} would look safe only for as long as the guard in front of it survives.
      */
     private static double realNumberGreaterThan(
-            ConfigurationSection root, String key, double bound, double fallback,
+            ConfigurationSection root, String key, double bound, double maximum, double fallback,
             String requirement, Logger logger) {
         Object raw = raw(root, key);
         if (!(raw instanceof Number number)) {
@@ -267,7 +284,7 @@ public record ChargeSettings(
         }
 
         double value = number.doubleValue();
-        if (!Double.isFinite(value) || !(value > bound)) {
+        if (!Double.isFinite(value) || !(value > bound) || value > maximum) {
             warn(key, raw, requirement, fallback, logger);
             return fallback;
         }

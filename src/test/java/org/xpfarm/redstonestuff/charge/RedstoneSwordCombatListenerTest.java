@@ -12,7 +12,12 @@ package org.xpfarm.redstonestuff.charge;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Method;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -38,7 +43,7 @@ final class RedstoneSwordCombatListenerTest {
     @Test
     void nullSettingsThrowNullPointerExceptionFromTheExplicitGuard() {
         NullPointerException thrown = assertThrows(
-                NullPointerException.class, () -> new RedstoneSwordCombatListener(null));
+                NullPointerException.class, () -> new RedstoneSwordCombatListener(null, task -> { }));
         assertEquals("settings", thrown.getMessage(),
                 "the explicit requireNonNull guard must be what rejects null, not an incidental "
                         + "dereference further down the constructor");
@@ -58,9 +63,32 @@ final class RedstoneSwordCombatListenerTest {
      */
     @Test
     void validSettingsConstructWithoutAServerAndDoNotThrow() {
-        assertDoesNotThrow(() -> new RedstoneSwordCombatListener(ChargeSettings.defaults()),
+        assertDoesNotThrow(() -> new RedstoneSwordCombatListener(ChargeSettings.defaults(), task -> { }),
                 "constructing the listener must touch no Bukkit type, so it must not throw with no "
                         + "server running -- including from static initialisation of this class or "
                         + "anything it constructs");
+    }
+
+    @Test
+    void nullSchedulerIsRejectedByItsOwnGuard() {
+        NullPointerException thrown = assertThrows(NullPointerException.class,
+                () -> new RedstoneSwordCombatListener(ChargeSettings.defaults(), null));
+        assertEquals("nextTick", thrown.getMessage());
+    }
+
+    /**
+     * The arc must observe the hit's <em>final</em> state: a protection plugin cancelling at {@code
+     * HIGHEST} after this listener registered would otherwise cancel only after the arc's damage had
+     * landed. {@code MONITOR} plus {@code ignoreCancelled} is what guarantees a cancelled hit never
+     * reaches the handler; the damage itself is deferred to the next tick (see the handler Javadoc).
+     */
+    @Test
+    void damageHandlerObservesTheFinalStateAtMonitorIgnoringCancelledHits() throws Exception {
+        Method handler = RedstoneSwordCombatListener.class.getMethod(
+                "onEntityDamageByEntity", EntityDamageByEntityEvent.class);
+        EventHandler annotation = handler.getAnnotation(EventHandler.class);
+
+        assertEquals(EventPriority.MONITOR, annotation.priority());
+        assertTrue(annotation.ignoreCancelled());
     }
 }

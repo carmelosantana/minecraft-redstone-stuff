@@ -10,10 +10,13 @@
 package org.xpfarm.redstonestuff.charge;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
+import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.entity.AbstractVillager;
@@ -45,7 +48,7 @@ import org.xpfarm.redstonestuff.item.RedstoneSword;
  * oversight. {@code EntityDamageByEntityEvent}, {@code Player#getInventory()} and
  * {@code World#getNearbyEntities} all need a running server, and this project deliberately has no
  * mocking library -- {@code junit-jupiter} is the only test dependency, and no new Maven dependency
- * may be added for this. So the handler's branch order, the arc's two world queries and the
+ * may be added for this. So the handler's branch order, the arc's world query and the
  * registration lifecycle are covered by the play-test, not by JUnit. What <em>is</em> testable is
  * covered: the constructor's null guard has a test in {@code RedstoneSwordCombatListenerTest},
  * because it throws before any Bukkit type is touched, and that test also pins that construction
@@ -70,29 +73,17 @@ import org.xpfarm.redstonestuff.item.RedstoneSword;
  * latch wraps only the arc's damage loop, so without that early-out an arc-generated damage event
  * would run the whole handler and inflate the charge counter from the plugin's own arc.
  *
- * <h2>Known wart, accepted</h2>
+ * <h2>One world query per discharge</h2>
  *
- * <p>{@link #arc(Player, LivingEntity, Location)} queries {@code getNearbyEntities} twice -- once to
- * build {@link ArcCandidate}s, once to apply damage. The second query exists only to re-resolve the
- * chosen {@link UUID}s back to {@code LivingEntity} references, because {@link ArcTargetSelector}
- * returns ids and never holds a Bukkit type; that separation is what makes the selection rules
- * unit-testable at all. Caching a {@code Map<UUID, LivingEntity>} from the first pass would be
- * equally correct and marginally cheaper, and would keep the selector just as Bukkit-free, since the
- * cache would live here rather than cross the boundary. The double query is kept as an accepted
- * wart, not defended as an improvement.
+ * <p>{@link #arc(UUID, UUID, Location)} queries {@code getNearbyEntities} once. The first pass builds
+ * {@link ArcCandidate}s for {@link ArcTargetSelector} and keeps a {@code Map<UUID, LivingEntity>} on
+ * the side, so the chosen ids resolve back to entities without a second query. The map lives here,
+ * so the selector stays Bukkit-free and unit-testable. The query box is bounded because {@code
+ * arc.radius} and {@code arc.max-targets} are capped by {@link ChargeSettings}.
  *
- * <p>It buys no freshness, and previous versions of this Javadoc wrongly claimed it did. Everything
- * between the two queries is a pure read -- as of this writing the candidate loop,
- * {@code ArcTargetSelector.select}, an {@code isEmpty()} check and a {@code Set} copy, though treat
- * that as an illustration rather than an authoritative inventory: what matters is the property, which
- * is that nothing in the window yields, fires an event or advances a tick. While that holds, the two
- * queries cannot observe different state on the main thread and the window is zero-width. Anything
- * inserted there that breaks the property (calling an event, hopping the scheduler) invalidates this
- * paragraph rather than merely extending its list. The real
- * stale-snapshot exposure is <em>inside</em> the damage loop, which iterates one snapshot while
- * {@code damage()} runs and can kill entities the loop has not reached yet; the second query does
- * nothing about that. That exposure is tolerated, and moving to a cached map would neither fix nor
- * worsen it.
+ * <p>The damage loop still iterates one snapshot while {@code damage()} runs and can kill entities
+ * the loop has not reached yet; {@code damage()} on a dead entity is a no-op, and that exposure is
+ * tolerated.
  */
 public final class RedstoneSwordCombatListener implements Listener {
 
@@ -100,53 +91,44 @@ public final class RedstoneSwordCombatListener implements Listener {
     private final ChargeTracker tracker;
     private final ChargeFeedback feedback;
     private final ReentrancyGuard guard = new ReentrancyGuard();
+    private final Consumer<Runnable> nextTick;
 
     /**
      * @param settings the validated charge config; must not be null. A null here is a wiring
      *     mistake in this plugin's own code, not operator input, so it fails fast -- and it fails at
      *     construction rather than on the first swing, because the reference is stored and both
      *     {@link ChargeTracker} and {@link ChargeFeedback} are derived from it.
+     * @param nextTick runs a task on the main thread one tick later (production: {@code
+     *     BukkitScheduler#runTask}); the arc's damage is applied through it, never inside the event
      */
-    public RedstoneSwordCombatListener(ChargeSettings settings) {
+    public RedstoneSwordCombatListener(ChargeSettings settings, Consumer<Runnable> nextTick) {
         this.settings = Objects.requireNonNull(settings, "settings");
+        this.nextTick = Objects.requireNonNull(nextTick, "nextTick");
         this.tracker = new ChargeTracker(settings.hitsToCharge(), settings.idleResetMillis());
         this.feedback = new ChargeFeedback(settings);
     }
 
     /**
-     * Runs at {@link EventPriority#HIGHEST} with {@code ignoreCancelled = true}.
+     * Observes the hit at {@link EventPriority#MONITOR} with {@code ignoreCancelled = true}, and
+     * applies the arc on the <em>next tick</em>.
      *
-     * <p>{@code HIGHEST} is the conventional slot for "act after everyone who might cancel, then
-     * cause an effect", and causing an effect is exactly what this handler does: it damages other
-     * entities. {@code MONITOR} is the one priority where other plugins are entitled to assume
-     * nobody mutates anything, and handler order within a priority is registration order -- so at
-     * {@code MONITOR} any later-registered {@code MONITOR} handler that reads state near the victim
-     * (mob-stacking resolvers, damage indicators, kill-attribution and statistics trackers) could
-     * observe entities this arc had already killed. Leaving {@code MONITOR} to the observers it is
-     * reserved for also keeps the arc's nested {@code EntityDamageByEntityEvent} chain out of the
-     * worst possible slot, where every other plugin has already committed state for the outer event.
+     * <p>{@code MONITOR} is the only priority that sees the event's final cancellation state: a
+     * protection plugin may cancel at any priority up to and including {@code HIGHEST}, and within
+     * one priority handler order is registration order, so an arc applied at {@code HIGHEST} could
+     * deal damage inside a region whose plugin cancelled the hit afterwards. At {@code MONITOR} with
+     * {@code ignoreCancelled}, a cancelled hit never reaches this handler.
      *
-     * <p>The cancellation property {@code MONITOR} was originally chosen for mostly survives, because
-     * protection plugins <em>conventionally</em> cancel at {@code LOWEST} through {@code HIGH}, all of
-     * which run before this. That is a convention third-party plugins follow, not something this
-     * repository can verify, which leads to the two costs of the choice -- both real, and neither
-     * hypothetical:
+     * <p>{@code MONITOR} handlers must not change the outcome of the event, and other {@code
+     * MONITOR} observers (damage indicators, kill trackers) must not see entities this arc killed in
+     * the middle of the event. So this handler only records charge and plays feedback; the arc's
+     * damage — which fires nested damage events of its own — is scheduled for the next tick, where it
+     * runs as an ordinary main-thread action. The arc re-resolves the player there and does nothing
+     * if they left or the victim's world unloaded.
      *
-     * <ol>
-     *   <li><b>A canceller at {@code HIGHEST} can lose to us.</b> Within one priority, handler order
-     *       is registration order ({@code HandlerList} keeps an {@code ArrayList} per priority), so a
-     *       protection plugin that registers at {@code HIGHEST} precisely to win, and happens to bake
-     *       after RedstoneStuff, will cancel an event this handler has already arced from -- dealing
-     *       damage inside a region that should have blocked it. Under {@code MONITOR} that was
-     *       impossible. It is accepted because the alternative reintroduces the strictly worse
-     *       mutating-at-{@code MONITOR} hazard above.
-     *   <li><b>{@link EntityDamageEvent#getFinalDamage()} is not strictly final here</b>, since a
-     *       {@code MONITOR} handler could still alter a damage modifier. That only affects the coarse
-     *       "damage &gt; 0" gate below, whose purpose is not to meter damage but to avoid charging
-     *       from a fully blocked hit.
-     * </ol>
+     * <p>{@link EntityDamageEvent#getFinalDamage()} is final here, so the "damage &gt; 0" gate below
+     * reliably avoids charging from a fully blocked hit.
      */
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onEntityDamageByEntity(EntityDamageByEntityEvent event) {
         // settings.enabled() is items.redstone-sword.charge.enabled, and it is only half the gate.
         // The item-level items.redstone-sword.enabled flag is checked one level up, in
@@ -208,7 +190,12 @@ public final class RedstoneSwordCombatListener implements Listener {
         }
 
         feedback.onDischarge(player, victimLocation);
-        arc(player, victim, victimLocation);
+        UUID playerId = player.getUniqueId();
+        UUID victimId = victim.getUniqueId();
+        // Location is mutable and the victim may move or die before next tick; arc from where the
+        // hit landed, on a copy.
+        Location origin = victimLocation.clone();
+        nextTick.accept(() -> arc(playerId, victimId, origin));
     }
 
     /**
@@ -240,38 +227,38 @@ public final class RedstoneSwordCombatListener implements Listener {
                 || entity instanceof ArmorStand;
     }
 
-    private void arc(Player player, LivingEntity victim, Location origin) {
+    private void arc(UUID playerId, UUID victimId, Location origin) {
+        Player player = Bukkit.getPlayer(playerId);
+        if (player == null || !player.isOnline() || !origin.isWorldLoaded()) {
+            return;
+        }
         double radius = settings.radius();
 
+        // One query: candidates for the selector, plus an id -> entity map to resolve its picks.
         List<ArcCandidate> candidates = new ArrayList<>();
+        Map<UUID, LivingEntity> byId = new HashMap<>();
         for (Entity nearby : origin.getWorld().getNearbyEntities(origin, radius, radius, radius)) {
             if (nearby instanceof LivingEntity living) {
                 candidates.add(new ArcCandidate(
                         living.getUniqueId(),
                         isProtectedFromArcs(living),
                         origin.distanceSquared(living.getLocation())));
+                byId.put(living.getUniqueId(), living);
             }
         }
 
         List<UUID> chosen = ArcTargetSelector.select(
-                candidates, victim.getUniqueId(), settings.maxTargets(), radius);
+                candidates, victimId, settings.maxTargets(), radius);
         if (chosen.isEmpty()) {
             return;
         }
-        // A Set, because the loop below tests membership once per nearby entity: List#contains would
-        // make that O(n*m). Distinctness comes from getNearbyEntities yielding distinct entities, NOT
-        // from the selector, which maps ids straight through without deduplicating -- so keep
-        // Set.copyOf, which tolerates duplicates. Set.of would throw on one.
-        Set<UUID> chosenIds = Set.copyOf(chosen);
 
-        // runGuarded owns the release, including on the exception path, so there is no try/finally
-        // to hand-roll here. Its false return means a call was already in progress, which cannot
-        // happen from here (the handler already returned early on isInside()), so it needs no
-        // branch.
+        // runGuarded owns the release, including on the exception path. Its nested damage events
+        // reach the handler, which returns early on isInside(), so the arc never charges itself.
         guard.runGuarded(() -> {
-            for (Entity nearby : origin.getWorld().getNearbyEntities(origin, radius, radius, radius)) {
-                if (nearby instanceof LivingEntity living
-                        && chosenIds.contains(living.getUniqueId())) {
+            for (UUID id : chosen) {
+                LivingEntity living = byId.get(id);
+                if (living != null && living.isValid()) {
                     // Attribute the damage to the player so kills credit them and loot behaves.
                     living.damage(settings.arcDamage(), player);
                 }

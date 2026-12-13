@@ -213,6 +213,42 @@ final class ChargeSettingsTest {
         assertTrue(handler.level(Level.WARNING).get(0).getMessage().contains("idle-reset-seconds"));
     }
 
+    /**
+     * {@code arc.radius} and {@code arc.max-targets} are capped for main-thread CPU: every discharge
+     * queries a cube of side {@code 2 * radius} and fires a nested damage event per target. The cap
+     * itself is legal; one past it warns and falls back like any other invalid value.
+     */
+    @Test
+    void arcRadiusAndMaxTargetsAreCappedForCpu() {
+        Logger[] log = new Logger[1];
+        RecordingHandler handler = newLogger(log);
+        ChargeSettings atCap = ChargeSettings.from(section("""
+                items:
+                  redstone-sword:
+                    charge:
+                      arc:
+                        max-targets: %d
+                        radius: %s
+                """.formatted(ChargeSettings.MAX_ARC_TARGETS, ChargeSettings.MAX_RADIUS)), log[0]);
+        assertEquals(ChargeSettings.MAX_ARC_TARGETS, atCap.maxTargets());
+        assertEquals(ChargeSettings.MAX_RADIUS, atCap.radius());
+        assertTrue(handler.level(Level.WARNING).isEmpty());
+
+        Logger[] log2 = new Logger[1];
+        RecordingHandler handler2 = newLogger(log2);
+        ChargeSettings over = ChargeSettings.from(section("""
+                items:
+                  redstone-sword:
+                    charge:
+                      arc:
+                        max-targets: %d
+                        radius: 5000
+                """.formatted(ChargeSettings.MAX_ARC_TARGETS + 1)), log2[0]);
+        assertEquals(ChargeSettings.defaults().maxTargets(), over.maxTargets());
+        assertEquals(ChargeSettings.defaults().radius(), over.radius());
+        assertEquals(2, handler2.level(Level.WARNING).size());
+    }
+
     @Test
     void aNegativeMaxTargetsWarnsAndFallsBackButZeroIsLegal() {
         Logger[] log = new Logger[1];
@@ -409,8 +445,8 @@ final class ChargeSettingsTest {
     }
 
     /**
-     * A non-finite radius is not a large-but-legal one. {@code radius: 5000} is the operator's
-     * visible choice and is accepted as written; {@code Infinity} is a well-formedness failure,
+     * A non-finite radius is not a large-but-legal one: besides exceeding the CPU cap, {@code
+     * Infinity} is a well-formedness failure,
      * because {@code ArcTargetSelector} compares squared distance against {@code radius * radius}
      * and so an infinite radius makes its filter match every candidate, while the world query that
      * gathers candidates is handed an infinite box.

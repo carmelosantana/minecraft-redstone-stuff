@@ -174,7 +174,10 @@ public final class RedstoneStuffPlugin extends JavaPlugin {
         if (!config.redstoneSwordEnabled()) {
             return;
         }
-        combatListener = new RedstoneSwordCombatListener(config.charge());
+        // The arc's damage is applied one tick after the hit, outside the damage event; see the
+        // listener's handler Javadoc.
+        combatListener = new RedstoneSwordCombatListener(
+                config.charge(), task -> getServer().getScheduler().runTask(this, task));
         getServer().getPluginManager().registerEvents(combatListener, this);
     }
 }

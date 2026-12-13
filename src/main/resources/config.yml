@@ -95,7 +95,7 @@ items:
       # Charge level after which the next hit discharges. With 3, hits 1-3 build and hit 4 arcs.
       # Must be a whole number from 1 to 64; anything else warns and falls back to 3. The upper
       # bound exists because the action-bar readout draws one character per hit, so a huge value
-      # cannot render at all -- it is the only key here with a maximum.
+      # cannot render at all. (arc.max-targets and arc.radius below also have a maximum, for CPU.)
       hits-to-charge: 3
 
       # Seconds without a hit before charge resets. Stops a player charging up on a harmless mob and
@@ -109,11 +109,13 @@ items:
       # arc "miss" your pet, that is this rule working, not a bug. A snow golem is not an iron golem
       # and is a valid target.
       arc:
-        # How many nearby mobs one discharge reaches. A whole number of 0 or more; no upper bound.
-        # 0 is legal and means "keep the charge feedback but deal no arc damage".
+        # How many nearby mobs one discharge reaches. A whole number from 0 to 16; anything else
+        # warns and falls back to 3. 0 is legal and means "keep the charge feedback but deal no arc
+        # damage". The cap bounds how many damage events one hit can fire in a single tick.
         max-targets: 3
 
-        # Arc reach in blocks. Any finite number greater than 0; no upper bound.
+        # Arc reach in blocks. A finite number greater than 0 and at most 16.0; anything else warns
+        # and falls back to 5.0. The cap bounds the entity search each discharge runs.
         radius: 5.0
 
         # Damage dealt to each arced mob. Any finite number of 0 or more; no upper bound.

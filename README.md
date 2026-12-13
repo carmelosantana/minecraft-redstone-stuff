@@ -89,14 +89,18 @@ wrecking a trading hall. An arc that appears to "miss" your pet is this rule wor
 | `charge.enabled` | `true` | Needs `enabled` above to also be true. |
 | `charge.hits-to-charge` | `3` | Whole number, **1 to 64** |
 | `charge.idle-reset-seconds` | `8` | Whole number, 1 or more |
-| `charge.arc.max-targets` | `3` | Whole number, 0 or more (`0` = feedback, no arc damage) |
-| `charge.arc.radius` | `5.0` | Finite number greater than 0 |
+| `charge.arc.max-targets` | `3` | Whole number, **0 to 16** (`0` = feedback, no arc damage) |
+| `charge.arc.radius` | `5.0` | Finite number greater than 0, **at most 16.0** |
 | `charge.arc.damage` | `4.0` | Finite number, 0 or more |
 
-`hits-to-charge` is the only key with an upper bound, and it is a real one: the action-bar meter draws
-one character per hit, so a huge value would try to build an action bar too large to render. Every
-other key is bounded below only — `radius: 5000` is accepted as written, on the grounds that absurd is
-a visible choice.
+`hits-to-charge` has an upper bound because the action-bar meter draws one character per hit, so a huge
+value would try to build an action bar too large to render. `arc.max-targets` and `arc.radius` are
+capped at 16 for server CPU: every discharge searches a cube around the victim and fires one damage
+event per target on the main thread. Every other key is bounded below only — `damage: 1000` is
+accepted as written, on the grounds that absurd is a visible choice.
+
+The arc lands one tick after the hit that triggered it, and only if that hit was not cancelled: a
+protection plugin that blocks the hit (at any event priority) also blocks the arc.
 
 An invalid value never throws and never stops the plugin enabling. It logs a WARNING naming the key
 and that one key falls back to its default; its valid neighbours are unaffected. One quirk to know:

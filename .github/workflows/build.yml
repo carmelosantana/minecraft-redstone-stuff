@@ -21,12 +21,12 @@ jobs:
       # so that the optimised zip is byte-reproducible across runs; with the default shallow clone
       # it has no history to read and fails with "The full commit history must be checked out".
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Set up Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '25'
@@ -63,7 +63,7 @@ jobs:
       # run first. Hashing the optimised zip here and re-invoking Maven with -Dredstone.pack.sha1
       # below breaks the cycle.
       - name: Optimise Java resource pack with PackSquash
-        uses: ComunidadAylas/PackSquash-action@v4
+        uses: ComunidadAylas/PackSquash-action@a4494b6fd5651b74601d7d5af71a057b529d12c4 # v4
         with:
           packsquash_version: v0.4.1
           options: packsquash-options.toml
@@ -120,7 +120,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: redstone-stuff
           path: |

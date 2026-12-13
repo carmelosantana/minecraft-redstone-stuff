@@ -1,7 +1,7 @@
 name: RedstoneStuff
 version: '${project.version}'
 main: org.xpfarm.redstonestuff.RedstoneStuffPlugin
-api-version: '26.1'
+api-version: '26.3'
 author: Carmelo Santana
 website: https://xpfarm.org
 description: Custom redstone-themed items with matching textures on Java and Bedrock clients
